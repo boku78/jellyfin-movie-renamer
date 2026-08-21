@@ -1474,6 +1474,41 @@ def build_canonical_name(candidate: ImdbCandidate) -> str:
     return f"{title} [imdbid-{candidate.imdb_id}]"
 
 
+# Erkennt einen Ordnernamen, der bereits exakt dem von build_canonical_name()
+# erzeugten Ziel-Schema entspricht ('Titel (Jahr) [imdbid-ttXXXXXXX]' bzw.
+# ohne Jahr). Bewusst streng (case-sensitive, exaktes Format) - nur Ordner,
+# die exakt so aussehen, wie das Skript sie selbst erzeugen würde.
+CANONICAL_DIRNAME_PATTERN = re.compile(
+    r"^(?P<title>.+?)(?: \((?P<year>\d{4})\))? \[imdbid-(?P<imdb_id>tt\d{6,})\]$"
+)
+
+
+def parse_canonical_dirname(dirname: str) -> Optional[ImdbCandidate]:
+    """
+    Prüft, ob 'dirname' bereits exakt dem Ziel-Namensschema entspricht, und
+    liefert dafür - ganz ohne API-Anfrage - einen passenden ImdbCandidate.
+
+    Damit lassen sich Ordner, die schon korrekt benannt sind (z.B. aus einer
+    anderen Quelle importiert oder nach einem Reset des Fortschritts nicht
+    mehr im State vermerkt), erkennen und von einer erneuten Suche
+    ausnehmen. Eine erneute Suche wäre nicht nur unnötig, sondern auch
+    riskant: Liefert sie beim nächsten Lauf einen anderen Treffer als beim
+    letzten Mal (z.B. bei mehrdeutigen Titeln), könnte ein bereits
+    korrekter Ordner sonst fälschlich auf einen anderen Film umbenannt
+    werden.
+    """
+    match = CANONICAL_DIRNAME_PATTERN.match(dirname)
+    if not match:
+        return None
+    return ImdbCandidate(
+        imdb_id=match.group("imdb_id"),
+        title=match.group("title"),
+        year=match.group("year"),
+        kind="unbekannt",
+        source="lokal",
+    )
+
+
 def preview_canonical_name(candidate: ImdbCandidate) -> str:
     """
     Erzeugt eine Vorschau des Ordner-/Dateinamens für einen Kandidaten.
@@ -1675,7 +1710,6 @@ def process_directory(
         'error'   - Fehler (z.B. Zielordner existiert bereits)
     """
     old_name = movie_dir.name
-    query, year = clean_query(old_name)
 
     print(f"\n== Verarbeite: '{old_name}' ==")
 
@@ -1689,70 +1723,80 @@ def process_directory(
     if kodi_cleanup:
         remove_kodi_leftover_dirs(movie_dir, apply=apply, script=script, undo=undo)
 
-    print(f"  Such-Query: '{query}'" + (f" (Jahr: {year})" if year else ""))
+    # Ordner, die bereits exakt dem Ziel-Schema entsprechen, werden direkt
+    # übernommen - ganz ohne (erneute, ggf. abweichende) Suche. Datei- und
+    # Untertitel-Handling laufen trotzdem normal weiter, damit z.B. noch
+    # vorhandene 'sub'-Unterordner auch in bereits korrekt benannten Ordnern
+    # aufgeräumt werden.
+    chosen = parse_canonical_dirname(old_name)
+    if chosen is not None:
+        print(f"  Ordnername entspricht bereits dem Ziel-Schema ([imdbid-{chosen.imdb_id}]) - überspringe Suche.")
+    else:
+        query, year = clean_query(old_name)
+        print(f"  Such-Query: '{query}'" + (f" (Jahr: {year})" if year else ""))
 
-    # Reihenfolge: OMDb -> TMDB -> IMDB-Suggestion-API (erste Quelle mit
-    # Treffern gewinnt), erst danach ggf. manuelle IMDb-ID-Eingabe.
-    candidates = gather_candidates(query, year, omdb_key, tmdb_key, language=language)
+        # Reihenfolge: OMDb -> TMDB -> IMDB-Suggestion-API (erste Quelle mit
+        # Treffern gewinnt), erst danach ggf. manuelle IMDb-ID-Eingabe.
+        candidates = gather_candidates(query, year, omdb_key, tmdb_key, language=language)
 
-    # Falls ein Jahr im Ordnernamen erkannt wurde, Treffer mit passendem Jahr
-    # nach vorne sortieren (bessere Trefferqualität bei Remakes etc.).
-    if year:
-        candidates.sort(key=lambda c: 0 if c.year == year else 1)
+        # Falls ein Jahr im Ordnernamen erkannt wurde, Treffer mit passendem
+        # Jahr nach vorne sortieren (bessere Trefferqualität bei Remakes etc.).
+        if year:
+            candidates.sort(key=lambda c: 0 if c.year == year else 1)
 
-    chosen = choose_candidate(
-        old_name, candidates, auto_yes,
-        omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
-        selection_timeout=selection_timeout,
-    )
-    time.sleep(sleep_seconds)  # kleine Pause, um die APIs zu schonen
+        chosen = choose_candidate(
+            old_name, candidates, auto_yes,
+            omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
+            selection_timeout=selection_timeout,
+        )
+        time.sleep(sleep_seconds)  # kleine Pause, um die APIs zu schonen
 
-    if chosen is None:
-        print(f"  -> übersprungen: {old_name}")
-        if script is not None and script.enabled:
-            script.comment("Kein Treffer / übersprungen - keine Aktion.")
-        return ("skipped", "", "")
-
-    # TMDB-Treffer haben zunächst keine imdb_id - erst jetzt auflösen, da für
-    # Jellyfin zwingend die IMDb-ID im Ordnernamen benötigt wird.
-    if chosen.source == "tmdb" and not chosen.imdb_id:
-        if not chosen.tmdb_id or not tmdb_key:
-            print("  [FEHLER] TMDB-Treffer ohne auflösbare IMDb-ID. Übersprungen.")
+        if chosen is None:
+            print(f"  -> übersprungen: {old_name}")
+            if script is not None and script.enabled:
+                script.comment("Kein Treffer / übersprungen - keine Aktion.")
             return ("skipped", "", "")
-        resolved_id = tmdb_resolve_imdb_id(chosen.tmdb_id, tmdb_key)
-        time.sleep(sleep_seconds)
-        if not resolved_id:
-            print("  [FEHLER] Konnte keine IMDb-ID zum TMDB-Treffer finden. Übersprungen.")
-            return ("skipped", "", "")
-        chosen.imdb_id = resolved_id
 
-    # 2) Deutschen Titel bevorzugen, falls vorhanden. TMDB-Treffer wurden
-    # bereits mit dem konfigurierten Sprachcode abgefragt und liefern den
-    # Titel bei vorhandener Übersetzung meist schon auf Deutsch - hier daher
-    # keine zusätzliche Abfrage nötig.
-    #
-    # Bei allen anderen Quellen (OMDb, IMDB-Suggestion) wird der deutsche
-    # Titel bevorzugt über die TMDB-API nachgeladen (sofern ein TMDB-Key
-    # vorhanden ist). Das direkte Scrapen der IMDB-Seite (get_german_title)
-    # dient nur noch als letzter Rückfall ohne TMDB-Key, da IMDB
-    # automatisierte Anfragen mittlerweile zuverlässig blockiert
-    # (Status 202 ohne Inhalt statt der erwarteten Seite).
-    if german_title and chosen.source != "tmdb":
-        de_title: Optional[str] = None
-        if tmdb_key:
-            tmdb_hit = tmdb_lookup_by_imdb_id(chosen.imdb_id, tmdb_key, language=DEFAULT_LANGUAGE)
+        # TMDB-Treffer haben zunächst keine imdb_id - erst jetzt auflösen, da
+        # für Jellyfin zwingend die IMDb-ID im Ordnernamen benötigt wird.
+        if chosen.source == "tmdb" and not chosen.imdb_id:
+            if not chosen.tmdb_id or not tmdb_key:
+                print("  [FEHLER] TMDB-Treffer ohne auflösbare IMDb-ID. Übersprungen.")
+                return ("skipped", "", "")
+            resolved_id = tmdb_resolve_imdb_id(chosen.tmdb_id, tmdb_key)
             time.sleep(sleep_seconds)
-            if tmdb_hit and tmdb_hit.title:
-                de_title = tmdb_hit.title
-        if not de_title:
-            de_title = get_german_title(chosen.imdb_id)
-            time.sleep(sleep_seconds)
-        if de_title:
-            if de_title != chosen.title:
-                print(f"  Deutscher Titel gefunden: '{de_title}' (Original: '{chosen.title}')")
-            chosen.title = de_title
-        else:
-            print(f"  Kein deutscher Titel gefunden, verwende Originaltitel: '{chosen.title}'")
+            if not resolved_id:
+                print("  [FEHLER] Konnte keine IMDb-ID zum TMDB-Treffer finden. Übersprungen.")
+                return ("skipped", "", "")
+            chosen.imdb_id = resolved_id
+
+        # 2) Deutschen Titel bevorzugen, falls vorhanden. TMDB-Treffer wurden
+        # bereits mit dem konfigurierten Sprachcode abgefragt und liefern den
+        # Titel bei vorhandener Übersetzung meist schon auf Deutsch - hier
+        # daher keine zusätzliche Abfrage nötig.
+        #
+        # Bei allen anderen Quellen (OMDb, IMDB-Suggestion) wird der deutsche
+        # Titel bevorzugt über die TMDB-API nachgeladen (sofern ein TMDB-Key
+        # vorhanden ist). Das direkte Scrapen der IMDB-Seite (get_german_title)
+        # dient nur noch als letzter Rückfall ohne TMDB-Key, da IMDB
+        # automatisierte Anfragen mittlerweile zuverlässig blockiert
+        # (Status 202 ohne Inhalt statt der erwarteten Seite).
+        if german_title and chosen.source != "tmdb":
+            de_title: Optional[str] = None
+            if tmdb_key:
+                tmdb_hit = tmdb_lookup_by_imdb_id(chosen.imdb_id, tmdb_key, language=DEFAULT_LANGUAGE)
+                time.sleep(sleep_seconds)
+                if tmdb_hit and tmdb_hit.title:
+                    de_title = tmdb_hit.title
+            if not de_title:
+                de_title = get_german_title(chosen.imdb_id)
+                time.sleep(sleep_seconds)
+            if de_title:
+                if de_title != chosen.title:
+                    print(f"  Deutscher Titel gefunden: '{de_title}' (Original: '{chosen.title}')")
+                chosen.title = de_title
+            else:
+                print(f"  Kein deutscher Titel gefunden, verwende Originaltitel: '{chosen.title}'")
 
     new_dirname = sanitize_filename(build_canonical_name(chosen))
     new_dir_path = movie_dir.parent / new_dirname

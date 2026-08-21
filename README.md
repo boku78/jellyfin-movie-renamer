@@ -179,7 +179,9 @@ Key-Dateien dürfen Kommentarzeilen (`#`) und `KEY=wert`-Zeilen enthalten, sodas
 
 ### Titelsuche
 
-Der Ordnername wird von Release-Tags bereinigt (`1080p`, `BluRay`, `x264`, Gruppennamen …) und das Erscheinungsjahr extrahiert. Gesucht wird dann bei OMDb → TMDB → IMDB; die erste Quelle mit Treffern gewinnt. Findet eine Quelle mit Jahresfilter nichts, sucht sie automatisch noch einmal ohne Jahr.
+Entspricht ein Ordnername bereits exakt dem Ziel-Schema (`Titel (Jahr) [imdbid-ttXXXXXXX]`), wird er direkt übernommen – **ganz ohne erneute Suche**. Das spart API-Anfragen und verhindert, dass ein bereits korrekter Ordner durch eine abweichende Suche (z. B. bei mehrdeutigen Titeln) versehentlich auf einen anderen Film umbenannt wird. Datei- und Untertitel-Handling laufen trotzdem normal weiter, damit z. B. noch vorhandene `sub`-Unterordner auch in bereits korrekt benannten Ordnern aufgeräumt werden.
+
+Andernfalls wird der Ordnername von Release-Tags bereinigt (`1080p`, `BluRay`, `x264`, Gruppennamen …) und das Erscheinungsjahr extrahiert. Gesucht wird dann bei OMDb → TMDB → IMDB; die erste Quelle mit Treffern gewinnt. Findet eine Quelle mit Jahresfilter nichts, sucht sie automatisch noch einmal ohne Jahr.
 
 Filme, die **selbst wie eine Jahreszahl heißen** (`1917`, `1984`, `2001: Odyssee im Weltraum`), werden korrekt behandelt: Eine Zahl am Anfang des Ordnernamens gilt als Titelbestandteil, nicht als Erscheinungsjahr.
 
