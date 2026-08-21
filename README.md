@@ -1,11 +1,11 @@
 # movie_renamer.py
 
-Benennt Filmordner und -dateien nach dem [Jellyfin-Namensschema](https://jellyfin.org/docs/general/server/media/movies) um. Die Filmdaten werden bei **OMDb**, **TMDB** und **IMDB** gesucht (in dieser Reihenfolge), deutsche Titel werden bevorzugt.
+Renames movie folders and files according to the [Jellyfin naming scheme](https://jellyfin.org/docs/general/server/media/movies). Movie data is looked up via **OMDb**, **TMDB**, and **IMDB** (in that order); German titles are preferred by default (configurable).
 
-> **Plex/Kodi:** Die Basis `Titel (Jahr)` scrapen auch Plex und Kodi problemlos. Das zusätzliche `[imdbid-ttXXXXXXX]`-Tag ist aber **Jellyfin-spezifisch** – Plex erwartet stattdessen `{imdb-ttXXXXXXX}` (geschweifte Klammern), Kodi nutzt dafür gar kein Dateinamens-Tag, sondern eine `.nfo`-Datei. Für Plex oder Kodi ist dieses Skript also nur bedingt bzw. gar nicht direkt geeignet.
+> **Plex/Kodi:** the base format `Title (Year)` scrapes just fine in Plex and Kodi too. The additional `[imdbid-ttXXXXXXX]` tag is **Jellyfin-specific**, though - Plex expects `{imdb-ttXXXXXXX}` instead (curly braces), and Kodi doesn't use a filename tag for this at all, relying on a `.nfo` file instead. So this script is only partially, or not directly, suited for Plex or Kodi.
 
 ```
-Vorher                                    Nachher
+Before                                    After
 ──────────────────────────────────────    ─────────────────────────────────────────────────
 Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]/
 ├── Blade.Runner.Directors.Cut.1982.mkv   ├── Blade Runner (1982) [imdbid-tt0083658] - Directors Cut.mkv
@@ -16,89 +16,89 @@ Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]
 └── poster.jpg
 ```
 
-> **Standardmäßig passiert nichts.** Ohne `--apply` läuft das Skript als reiner Dry-Run und zeigt nur an, was geschehen würde.
+> **Nothing happens by default.** Without `--apply` the script runs as a pure dry run and only shows what would happen.
 
 ---
 
-## Unterstützung
+## Support
 
-Gefällt dir das Skript? Über einen Kaffee freue ich mich:
+Like the script? I'd appreciate a coffee:
 
 <a href="https://www.buymeacoffee.com/boku78" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-blue.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
 ---
 
-## Inhalt
+## Contents
 
 - [Installation](#installation)
-- [Schnellstart](#schnellstart)
-- [Globale Konfiguration](#globale-konfiguration)
-- [API-Keys einrichten](#api-keys-einrichten)
-- [Funktionsumfang](#funktionsumfang)
-- [Alle Optionen](#alle-optionen)
-- [Stapelverarbeitung und Fortschritt](#stapelverarbeitung-und-fortschritt)
-- [Undo – Änderungen rückgängig machen](#undo--änderungen-rückgängig-machen)
-- [NAS per CIFS einbinden (WSL/Ubuntu)](#nas-per-cifs-einbinden-wslubuntu)
-- [Fehlerbehebung](#fehlerbehebung)
+- [Quick start](#quick-start)
+- [Global configuration](#global-configuration)
+- [Setting up API keys](#setting-up-api-keys)
+- [Features](#features)
+- [All options](#all-options)
+- [Batch processing and progress](#batch-processing-and-progress)
+- [Undo – reverting changes](#undo--reverting-changes)
+- [Mounting a NAS via CIFS (WSL/Ubuntu)](#mounting-a-nas-via-cifs-wslubuntu)
+- [Troubleshooting](#troubleshooting)
 
 ---
 
 ## Installation
 
-Benötigt Python 3.9 oder neuer.
+Requires Python 3.9 or newer.
 
 ```bash
 pip install requests
 chmod +x movie_renamer.py
 ```
 
-Syntaxprüfung nach dem Übertragen der Datei (empfohlen, falls per Copy & Paste kopiert wurde):
+Syntax check after transferring the file (recommended if it was copied via copy & paste):
 
 ```bash
-python3 -m py_compile movie_renamer.py && echo "Datei ist in Ordnung"
+python3 -m py_compile movie_renamer.py && echo "File is OK"
 ```
 
-### Projektstruktur
+### Project structure
 
-Alle Daten liegen im Projektverzeichnis – nichts wird im Home-Verzeichnis abgelegt. Das Projekt lässt sich damit verschieben, kopieren oder sichern, ohne dass Konfiguration zurückbleibt.
+All data lives in the project directory - nothing is stored in the home directory. This lets the project be moved, copied, or backed up without leaving configuration behind.
 
 ```
 movie_rename/
-├── movie_renamer.py      Das Skript
-├── README.md             Diese Datei
-├── .config/              API-Keys, Konfiguration und Fortschritt
+├── movie_renamer.py      the script
+├── README.md              this file
+├── .config/               API keys, configuration, and progress
 │   ├── omdb_api_key
 │   ├── tmdb_api_key
-│   ├── config.json       globale Einstellungen (Sprache, Stapelgröße, ...)
+│   ├── config.json        global settings (language, batch size, ...)
 │   └── state.json
-└── undo/                 Undo-Protokolle, ein Bash-Skript pro Lauf
-    ├── undo_lauf-0001_2026-05-14_20-31-07.sh
-    └── undo_lauf-0002_2026-05-14_21-07-33.sh
+└── undo/                  undo logs, one bash script per run
+    ├── undo_run-0001_2026-05-14_20-31-07.sh
+    └── undo_run-0002_2026-05-14_21-07-33.sh
 ```
 
-`.config/` und `undo/` werden beim ersten Start automatisch angelegt.
+`.config/` and `undo/` are created automatically on first run.
 
-> **Tipp:** Wer das Projekt in Git verwaltet, sollte `.config/` in `.gitignore` aufnehmen – dort liegen die API-Keys im Klartext.
+> **Tip:** if you keep the project under Git, add `.config/` to `.gitignore` - it holds the API keys in plain text.
 
 ---
 
-## Schnellstart
+## Quick start
 
 ```bash
-# 1. Vorschau der ersten 10 Ordner – verändert nichts
-python3 movie_renamer.py -d /mnt/nas/filme
+# 1. Preview the first 10 folders – changes nothing
+python3 movie_renamer.py -d /mnt/nas/movies
 
-# 2. Wenn die Vorschau passt: wirklich umbenennen
-python3 movie_renamer.py -d /mnt/nas/filme --apply
+# 2. If the preview looks right: actually rename
+python3 movie_renamer.py -d /mnt/nas/movies --apply
 
-# 3. Denselben Befehl wiederholen, bis alles erledigt ist
-python3 movie_renamer.py -d /mnt/nas/filme --apply
+# 3. Repeat the same command until everything is done
+python3 movie_renamer.py -d /mnt/nas/movies --apply
 
-# Zwischendurch: Wie weit bin ich?
-python3 movie_renamer.py -d /mnt/nas/filme --status
+# In between: how far along am I?
+python3 movie_renamer.py -d /mnt/nas/movies --status
 ```
 
-Eine vollständige Optionsübersicht mit Beispielen liefert:
+A full option overview with examples is available via:
 
 ```bash
 python3 movie_renamer.py --help
@@ -106,9 +106,9 @@ python3 movie_renamer.py --help
 
 ---
 
-## Globale Konfiguration
+## Global configuration
 
-Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
+On first run the script creates `.config/config.json` with default values:
 
 ```json
 {
@@ -119,89 +119,89 @@ Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
 }
 ```
 
-| Schlüssel | Bedeutung | Entspricht CLI-Option |
+| Key | Meaning | Corresponding CLI option |
 |---|---|---|
-| `language` | Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in dieser Sprache) | `--language` |
-| `batch_size` | Ordner, die pro Aufruf standardmäßig bearbeitet werden | `-n`, `--limit` |
-| `selection_timeout` | Sekunden, die bei der Treffer-Auswahl auf eine Eingabe gewartet wird, bevor automatisch Option 1 verwendet wird (`0` = unbegrenzt warten) | `--selection-timeout` |
-| `delete_kodi_leftovers` | Ob alte Kodi/XBMC-Restordner gelöscht werden dürfen (`true`/`"yes"` zum Aktivieren; Standard: aus, da nicht wiederherstellbar) | `--delete-kodi-leftovers` |
+| `language` | Language code for TMDB queries (returns the title directly in this language on a match). Defaults to German (`de-DE`); change it here to switch the movie-data language | `--language` |
+| `batch_size` | Folders processed per run by default | `-n`, `--limit` |
+| `selection_timeout` | Seconds to wait for input during match selection before automatically using option 1 (`0` = wait indefinitely) | `--selection-timeout` |
+| `delete_kodi_leftovers` | Whether old Kodi/XBMC leftover folders may be deleted (`true`/`"yes"` to enable; default: off, since it's not reversible) | `--delete-kodi-leftovers` |
 
-Die Datei kann direkt bearbeitet werden, um dauerhaft andere Standardwerte zu setzen. Kommandozeilenargumente haben immer Vorrang vor `config.json`.
+The file can be edited directly to permanently set different defaults. Command-line arguments always take precedence over `config.json`.
 
 ```bash
-# Dauerhaft auf Originaltitel (Englisch) umstellen
+# Permanently switch to original (English) titles
 sed -i 's/"de-DE"/"en-US"/' .config/config.json
 
-# Einmalig für einen Lauf überschreiben, ohne config.json zu ändern
-python3 movie_renamer.py -d /mnt/nas/filme --language en-US -n 25
+# Override once for a single run, without changing config.json
+python3 movie_renamer.py -d /mnt/nas/movies --language en-US -n 25
 ```
 
-> `language` steuert nur die TMDB-Abfrage. Die separate Bevorzugung deutscher Titel bei OMDb-/IMDB-Treffern (siehe [Deutsche Titel](#deutsche-titel)) läuft unabhängig davon und wird mit `--no-german-title` abgeschaltet.
+> `language` only controls the TMDB query. The separate preference for German titles on OMDb/IMDB matches (see [German titles](#german-titles)) runs independently of it and is disabled with `--no-german-title`.
 
 ---
 
-## API-Keys einrichten
+## Setting up API keys
 
-Beide Keys sind kostenlos und deutlich zuverlässiger als das Auslesen der IMDB-Webseite, die automatisierte Zugriffe zunehmend blockiert.
+Both keys are free and considerably more reliable than scraping the IMDB website, which increasingly blocks automated access.
 
-| Dienst | Key holen | Nutzen |
+| Service | Get a key | Benefit |
 |---|---|---|
-| **OMDb** | <https://www.omdbapi.com/apikey.aspx> | Erste Suchquelle, sehr schnell |
-| **TMDB** | <https://www.themoviedb.org/settings/api> | Zweite Quelle, liefert direkt deutsche Titel |
+| **OMDb** | <https://www.omdbapi.com/apikey.aspx> | First search source, very fast |
+| **TMDB** | <https://www.themoviedb.org/settings/api> | Second source, returns German titles directly |
 
 ```bash
 cd movie_rename
-echo 'DEIN_OMDB_KEY' > .config/omdb_api_key
-echo 'DEIN_TMDB_KEY' > .config/tmdb_api_key
+echo 'YOUR_OMDB_KEY' > .config/omdb_api_key
+echo 'YOUR_TMDB_KEY' > .config/tmdb_api_key
 chmod 600 .config/*_api_key
 ```
 
-> **OMDb-Hinweis:** Der Key ist genau 8 Zeichen lang und muss über den Link in der Bestätigungsmail **aktiviert** werden. Ohne Aktivierung antwortet die API dauerhaft mit `401 Unauthorized`.
+> **OMDb note:** the key is exactly 8 characters long and must be **activated** via the link in the confirmation email. Without activation the API permanently responds with `401 Unauthorized`.
 
-Test, ob ein Key funktioniert:
+Test whether a key works:
 
 ```bash
 curl -s "https://www.omdbapi.com/?i=tt0133093&apikey=$(cat .config/omdb_api_key)"
 ```
 
-### Suchreihenfolge der Key-Quellen
+### Search order for key sources
 
-1. Kommandozeile (`--omdb-key` / `--tmdb-key`)
-2. Explizite Datei (`--omdb-key-file` / `--tmdb-key-file`)
-3. **`.config/omdb_api_key` bzw. `.config/tmdb_api_key`** im Projektverzeichnis
-4. `omdb_api_key.txt` / `tmdb_api_key.txt` neben dem Skript
-5. Umgebungsvariable (`OMDB_API_KEY` / `TMDB_API_KEY`)
-6. `~/.omdb_api_key` bzw. `~/.tmdb_api_key` (Rückfallebene)
-7. `~/.config/movie_rename/omdb_api_key` bzw. `tmdb_api_key`
+1. Command line (`--omdb-key` / `--tmdb-key`)
+2. Explicit file (`--omdb-key-file` / `--tmdb-key-file`)
+3. **`.config/omdb_api_key` or `.config/tmdb_api_key`** in the project directory
+4. `omdb_api_key.txt` / `tmdb_api_key.txt` next to the script
+5. Environment variable (`OMDB_API_KEY` / `TMDB_API_KEY`)
+6. `~/.omdb_api_key` or `~/.tmdb_api_key` (fallback)
+7. `~/.config/movie_rename/omdb_api_key` or `tmdb_api_key`
 8. `./.omdb_api_key` / `./.tmdb_api_key`
 
-Key-Dateien dürfen Kommentarzeilen (`#`) und `KEY=wert`-Zeilen enthalten, sodass auch eine gemeinsame `.env`-Datei nutzbar ist.
+Key files may contain comment lines (`#`) and `KEY=value` lines, so a shared `.env` file can also be used.
 
 ---
 
-## Funktionsumfang
+## Features
 
-### Titelsuche
+### Title search
 
-Entspricht ein Ordnername bereits exakt dem Ziel-Schema (`Titel (Jahr) [imdbid-ttXXXXXXX]`), wird er direkt übernommen – **ganz ohne erneute Suche**. Das spart API-Anfragen und verhindert, dass ein bereits korrekter Ordner durch eine abweichende Suche (z. B. bei mehrdeutigen Titeln) versehentlich auf einen anderen Film umbenannt wird. Datei- und Untertitel-Handling laufen trotzdem normal weiter, damit z. B. noch vorhandene `sub`-Unterordner auch in bereits korrekt benannten Ordnern aufgeräumt werden.
+If a folder name already matches the target scheme exactly (`Title (Year) [imdbid-ttXXXXXXX]`), it's used directly - **with no repeated search at all**. This saves API calls and prevents an already-correct folder from accidentally being renamed to a different movie by a differing search (e.g. for ambiguous titles). File and subtitle handling still run normally, so e.g. any remaining `sub` subfolders get cleaned up even in already correctly named folders.
 
-Andernfalls wird der Ordnername von Release-Tags bereinigt (`1080p`, `BluRay`, `x264`, Gruppennamen …) und das Erscheinungsjahr extrahiert. Gesucht wird dann bei OMDb → TMDB → IMDB; die erste Quelle mit Treffern gewinnt. Findet eine Quelle mit Jahresfilter nichts, sucht sie automatisch noch einmal ohne Jahr.
+Otherwise, the folder name is cleaned of release tags (`1080p`, `BluRay`, `x264`, group names, ...) and the release year is extracted. It's then searched via OMDb → TMDB → IMDB; the first source with matches wins. If a source finds nothing with the year filter, it automatically searches again without the year.
 
-Filme, die **selbst wie eine Jahreszahl heißen** (`1917`, `1984`, `2001: Odyssee im Weltraum`), werden korrekt behandelt: Eine Zahl am Anfang des Ordnernamens gilt als Titelbestandteil, nicht als Erscheinungsjahr.
+Movies that are **themselves named after a year** (`1917`, `1984`, `2001: A Space Odyssey`) are handled correctly: a number at the start of the folder name is treated as part of the title, not as the release year.
 
-Findet keine Quelle etwas, kann die **IMDb-ID manuell eingegeben** werden (`tt1234567`). Auch dabei wird OMDb → TMDB → IMDB der Reihe nach befragt.
+If no source finds anything, the **IMDb ID can be entered manually** (`tt1234567`). OMDb → TMDB → IMDB are queried in order for that too.
 
-Bei der Treffer-Auswahl zeigt ein Countdown die verbleibende Zeit an; erfolgt keine Eingabe, wird nach Ablauf automatisch **Option 1** (bester Treffer) übernommen. Standard: 8 Sekunden, einstellbar über `selection_timeout` in [`config.json`](#globale-konfiguration) bzw. `--selection-timeout` (`0` = unbegrenzt warten).
+During match selection, a countdown shows the remaining time; if there's no input, **option 1** (best match) is automatically used once it runs out. Default: 8 seconds, configurable via `selection_timeout` in [`config.json`](#global-configuration) or `--selection-timeout` (`0` = wait indefinitely).
 
-### Deutsche Titel
+### German titles
 
-TMDB-Treffer werden direkt mit dem konfigurierten Sprachcode (Standard `language=de-DE`, siehe [Globale Konfiguration](#globale-konfiguration) bzw. `--language`) abgefragt und liefern den Titel in dieser Sprache ohne Zusatzaufwand. Bei OMDb- und IMDB-Treffern wird zusätzlich die IMDB-Titelseite mit deutschem `Accept-Language`-Header nachgeladen. Gibt es keinen deutschen Titel, wird der Originaltitel verwendet.
+TMDB matches are queried directly with the configured language code (default `language=de-DE`, see [Global configuration](#global-configuration) or `--language`) and return the title in that language with no extra effort. For OMDb and IMDB matches, the IMDB title page is additionally fetched with a German `Accept-Language` header. If there's no German title, the original title is used.
 
-Abschaltbar mit `--no-german-title`.
+Can be disabled with `--no-german-title`.
 
-### Schnittfassungen (Multiple Versions)
+### Cuts (Multiple Versions)
 
-Enthält der Ordner- oder Dateiname eine Schnittfassung, wird sie laut Jellyfin-Abschnitt *Multiple Versions* als Label an die **Videodatei** angehängt – der Ordnername bleibt sauber:
+If the folder or file name contains a cut, it's appended as a label to the **video file** per the Jellyfin *Multiple Versions* section - the folder name stays clean:
 
 ```
 Alien (1979) [imdbid-tt0078748]/
@@ -210,243 +210,243 @@ Alien (1979) [imdbid-tt0078748]/
 └── Alien (1979) [imdbid-tt0078748].de.srt
 ```
 
-Erkannt werden unter anderem: Directors Cut (auch `Director's Cut`, `DC`, `DirCut`), Extended Cut, Special / Ultimate / Collectors / Limited / Anniversary Edition, Unrated, Theatrical Cut, Final Cut, Redux, Remastered, Restored, Uncut, Open Matte, IMAX, Fan Edit sowie Kinofassung, Langfassung und ungeschnitten. Groß-/Kleinschreibung und Trennzeichen spielen keine Rolle.
+Detected among others: Directors Cut (also `Director's Cut`, `DC`, `DirCut`), Extended Cut, Special/Ultimate/Collectors/Limited/Anniversary Edition, Unrated, Theatrical Cut, Final Cut, Redux, Remastered, Restored, Uncut, Open Matte, IMAX, Fan Edit, as well as the German terms Kinofassung, Langfassung, and ungeschnitten. Case and separators don't matter.
 
-Die Auflösung wird nur ergänzt, wenn mehrere Videodateien im selben Ordner liegen – Jellyfin sortiert Labels mit `p`/`i` am Ende absteigend, sodass die höchste Auflösung vorausgewählt ist.
+The resolution is only added if there are multiple video files in the same folder - Jellyfin sorts labels ending in `p`/`i` in descending order, so the highest resolution is preselected.
 
-Die Liste lässt sich im Skript unter `EDITION_PATTERNS` erweitern; die Reihenfolge dort entscheidet bei Mehrdeutigkeit.
+The list can be extended in the script under `EDITION_PATTERNS`; the order there decides in case of ambiguity.
 
-### Silent-Run (`--fully-automatic`)
+### Silent run (`--fully-automatic`)
 
-Für unbeaufsichtigte Läufe (z. B. per Cron) wartet `--fully-automatic` **nie** auf Eingaben – bei jedem Ordner wird sofort automatisch der erste Suchtreffer übernommen (entspricht `--yes`, aber ohne dass die Trefferliste überhaupt angezeigt wird). Beim Start erscheint dazu ein deutlich sichtbarer Warnblock.
+For unattended runs (e.g. via cron), `--fully-automatic` **never** waits for input - for every folder, the first search match is used immediately and automatically (equivalent to `--yes`, but without even showing the match list). A clearly visible warning block appears on startup.
 
-> ⚠️ **Das kann zu falschen Zuordnungen führen**, insbesondere bei mehrdeutigen Titeln (Remakes, Serien mit ähnlichem Namen, generische Titel wie `1917` oder `1984`). Vor dem produktiven Einsatz erst per Dry-Run (ohne `--apply`) kontrollieren, was das Skript tun würde.
+> ⚠️ **This can lead to incorrect matches**, especially for ambiguous titles (remakes, series with similar names, generic titles like `1917` or `1984`). Before using it in production, first run a dry run (without `--apply`) to check what the script would do.
 
-Die Stapelgröße (`-n`/`--limit` bzw. `batch_size` aus `config.json`) gilt dabei **unverändert weiter** – auch im Silent-Run wird pro Aufruf nur die konfigurierte Anzahl Ordner verarbeitet.
-
-```bash
-# Vorher unbedingt per Dry-Run pruefen, was passieren wuerde:
-python3 movie_renamer.py -d /mnt/nas/filme --fully-automatic
-
-# Erst danach unbeaufsichtigt anwenden, z.B. per Cron:
-python3 movie_renamer.py -d /mnt/nas/filme --apply --fully-automatic -n 20
-```
-
-### Untertitel aus `sub`-Ordnern
-
-Unterordner namens `sub`, `subs`, `subtitle`, `subtitles` oder `untertitel` werden aufgelöst: Die Dateien wandern in den Filmordner und bekommen den Filmnamen samt erkanntem Sprach- und Flag-Suffix.
-
-```
-sub/2_German.srt      →  Film (2019) [imdbid-tt123].de.srt
-sub/eng.sdh.srt       →  Film (2019) [imdbid-tt123].en.sdh.srt
-sub/German.forced.srt →  Film (2019) [imdbid-tt123].de.forced.srt
-```
-
-Erkannt werden die Sprachen de, en, fr, es, it, nl, pt, ru, ja, tr, pl sowie die Flags `forced`, `sdh`, `cc` und `default`. Namenskollisionen werden durchnummeriert, der leere Ordner danach entfernt.
-
-### Kodi-Altlasten entfernen
-
-Optional können Ordner aus alten Kodi/XBMC-Installationen gelöscht werden: `extrathumbs`, `extrafanart`, `extraart`, `.actors`, `actors`, `.thumbs`, `metadata`, `.metadata`, `@eaDir` (Synology-Cache).
-
-**Standardmäßig ausgeschaltet** (sicherer Default). Aktivierbar über `"delete_kodi_leftovers": true` (oder `"yes"`) in [`config.json`](#globale-konfiguration) bzw. `--delete-kodi-leftovers`; mit `--no-delete-kodi-leftovers` lässt sich das wieder gezielt für einen einzelnen Lauf abschalten. Erweiterbar über `KODI_LEFTOVER_DIR_NAMES` im Skript.
-
-> ⚠️ Gelöschte Ordner sind **nicht wiederherstellbar** – auch nicht über das Undo-Protokoll. Erst mit einem Dry-Run (ohne `--apply`) prüfen, welche Ordner betroffen wären.
-
-### Unangetastet bleiben
-
-Dateien mit festen Jellyfin-Namen: `poster`, `folder`, `cover`, `backdrop`, `fanart`, `banner`, `logo`, `landscape`, `thumb`, `theme`, `disc`, `clearart` u. a. sowie `trailer` und `sample`. Extras-Unterordner (`trailers/`, `behind the scenes/` …) werden ebenfalls nicht verändert.
-
-Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodatei umbenannt.
-
----
-
-## Alle Optionen
-
-### Grundlegendes
-
-| Option | Bedeutung |
-|---|---|
-| `-d`, `--directory PFAD` | Verzeichnis mit den Filmordnern (Standard: aktuelles Verzeichnis) |
-| `--apply` | Änderungen wirklich durchführen. Ohne diesen Schalter: Dry-Run |
-| `--yes` | Immer den besten Treffer automatisch übernehmen, keine Rückfragen |
-| `--fully-automatic` | Silent-Run: nie auf Eingaben warten (impliziert `--yes`), mit deutlicher Warnung beim Start – siehe [Silent-Run](#silent-run---fully-automatic) |
-| `--status` | Nur den Fortschritt anzeigen und beenden |
-| `--version` | Version anzeigen |
-| `-h`, `--help` | Hilfe mit allen Optionen und Beispielen |
-
-### Stapelverarbeitung und Fortschritt
-
-| Option | Bedeutung |
-|---|---|
-| `-n`, `--limit ANZAHL` | Ordner pro Aufruf (Standard: `batch_size` aus `config.json`, sonst 10; `0` = alle) |
-| `--state-file DATEI` | Datei für den Fortschritt (Standard: `.config/state.json`) |
-| `--reset-state` | Fortschritt für dieses Verzeichnis verwerfen |
-| `--ignore-state` | Fortschritt für einen Lauf ignorieren, ohne ihn zu löschen |
-| `--skip-failed` | Zuvor erfolglose Ordner nicht erneut versuchen |
-
-### Verhalten beim Umbenennen
-
-| Option | Bedeutung |
-|---|---|
-| `--delete-kodi-leftovers` / `--no-delete-kodi-leftovers` | Kodi-Restordner löschen bzw. nicht löschen (Standard: `delete_kodi_leftovers` aus `config.json`, sonst aus) |
-| `--no-german-title` | Originaltitel statt deutschem Titel verwenden |
-| `--sleep SEK` | Pause zwischen API-Anfragen (Standard: 0.5) |
-| `--language SPRACHCODE` | Sprachcode für TMDB-Abfragen (Standard: `language` aus `config.json`, sonst `de-DE`) |
-| `--selection-timeout SEK` | Wartezeit bei der Treffer-Auswahl, danach Option 1 automatisch (Standard: `selection_timeout` aus `config.json`, sonst 8; `0` = unbegrenzt) |
-
-### API-Keys
-
-| Option | Bedeutung |
-|---|---|
-| `--omdb-key KEY` | OMDb-Key direkt angeben |
-| `--omdb-key-file DATEI` | Datei mit dem OMDb-Key |
-| `--tmdb-key KEY` | TMDB-Key direkt angeben |
-| `--tmdb-key-file DATEI` | Datei mit dem TMDB-Key |
-
-### Protokolle und Undo
-
-| Option | Bedeutung |
-|---|---|
-| `--undo-dir PFAD` | Ablage der Undo-Protokolle (Standard: `undo/`) |
-| `--no-undo-log` | Kein Undo-Protokoll schreiben (nicht empfohlen) |
-| `--script-out DATEI` | Geplante Aktionen als Bash-Skript speichern |
-
----
-
-## Stapelverarbeitung und Fortschritt
-
-Pro Aufruf werden standardmäßig **10 Ordner** bearbeitet (einstellbar über `batch_size` in [`.config/config.json`](#globale-konfiguration) oder `-n`/`--limit`). Der Fortschritt landet in `.config/state.json` – nach jedem einzelnen Film gespeichert, also absturz- und abbruchsicher.
-
-```
-Lauf 1:  12 offen  →  10 bearbeitet  →  "Noch offen: 2 Ordner"
-Lauf 2:  2 offen   →  2 bearbeitet
-Lauf 3:  "Alles erledigt – nichts mehr zu tun."
-```
-
-Erledigte Filme werden unter altem **und** neuem Ordnernamen vermerkt, damit sie nach dem Umbenennen nicht erneut auftauchen. Übersprungene Ordner (kein Treffer) werden standardmäßig bei jedem Lauf neu versucht – mit `--skip-failed` dauerhaft ausgelassen.
-
-Im **Dry-Run wird kein Fortschritt gespeichert**, sodass eine Vorschau beliebig oft wiederholbar ist.
-
-Der Fortschritt wird pro Basisverzeichnis getrennt geführt; mehrere Bibliotheken stören sich also nicht gegenseitig.
-
----
-
-## Undo – Änderungen rückgängig machen
-
-Jeder Lauf mit `--apply` schreibt ein Bash-Skript mit Lauf-Nummer und Zeitstempel:
-
-```
-undo/undo_lauf-0003_2026-05-14_21-07-33.sh
-```
-
-Kopf des Protokolls:
+The batch size (`-n`/`--limit` or `batch_size` from `config.json`) still applies **unchanged** - even in a silent run, only the configured number of folders is processed per call.
 
 ```bash
-# UNDO-Protokoll - erzeugt von movie_renamer.py
+# Definitely dry-run first to check what would happen:
+python3 movie_renamer.py -d /mnt/nas/movies --fully-automatic
+
+# Only then apply unattended, e.g. via cron:
+python3 movie_renamer.py -d /mnt/nas/movies --apply --fully-automatic -n 20
+```
+
+### Subtitles from `sub` folders
+
+Subfolders named `sub`, `subs`, `subtitle`, `subtitles`, or `untertitel` are resolved: the files move into the movie folder and get the movie's name plus a detected language and flag suffix.
+
+```
+sub/2_German.srt      →  Movie (2019) [imdbid-tt123].de.srt
+sub/eng.sdh.srt       →  Movie (2019) [imdbid-tt123].en.sdh.srt
+sub/German.forced.srt →  Movie (2019) [imdbid-tt123].de.forced.srt
+```
+
+Detected languages: de, en, fr, es, it, nl, pt, ru, ja, tr, pl, as well as the flags `forced`, `sdh`, `cc`, and `default`. Name collisions get numbered, and the empty folder is removed afterward.
+
+### Removing old Kodi leftovers
+
+Folders from old Kodi/XBMC installations can optionally be deleted: `extrathumbs`, `extrafanart`, `extraart`, `.actors`, `actors`, `.thumbs`, `metadata`, `.metadata`, `@eaDir` (Synology cache).
+
+**Off by default** (safe default). Enable it via `"delete_kodi_leftovers": true` (or `"yes"`) in [`config.json`](#global-configuration) or `--delete-kodi-leftovers`; use `--no-delete-kodi-leftovers` to explicitly turn it back off for a single run. Extendable via `KODI_LEFTOVER_DIR_NAMES` in the script.
+
+> ⚠️ Deleted folders are **not recoverable** - not even via the undo log. Run a dry run (without `--apply`) first to check which folders would be affected.
+
+### Left untouched
+
+Files with fixed Jellyfin names: `poster`, `folder`, `cover`, `backdrop`, `fanart`, `banner`, `logo`, `landscape`, `thumb`, `theme`, `disc`, `clearart`, among others, as well as `trailer` and `sample`. Extras subfolders (`trailers/`, `behind the scenes/`, ...) are also left unchanged.
+
+Exception: `movie.jpg` stays as the poster, `movie.avi` gets renamed as a video file.
+
+---
+
+## All options
+
+### Basics
+
+| Option | Meaning |
+|---|---|
+| `-d`, `--directory PATH` | Directory containing the movie folders (default: current directory) |
+| `--apply` | Actually make the changes. Without this flag: dry run |
+| `--yes` | Always automatically take the best match, no follow-up questions |
+| `--fully-automatic` | Silent run: never wait for input (implies `--yes`), with a clear warning on startup – see [Silent run](#silent-run---fully-automatic) |
+| `--status` | Just show the progress and exit |
+| `--version` | Show the version |
+| `-h`, `--help` | Help with all options and examples |
+
+### Batch processing and progress
+
+| Option | Meaning |
+|---|---|
+| `-n`, `--limit COUNT` | Folders per run (default: `batch_size` from `config.json`, otherwise 10; `0` = all) |
+| `--state-file FILE` | File for the progress state (default: `.config/state.json`) |
+| `--reset-state` | Discard the progress for this directory |
+| `--ignore-state` | Ignore the progress for one run, without deleting it |
+| `--skip-failed` | Don't retry previously unsuccessful folders |
+
+### Renaming behavior
+
+| Option | Meaning |
+|---|---|
+| `--delete-kodi-leftovers` / `--no-delete-kodi-leftovers` | Delete or don't delete Kodi leftover folders (default: `delete_kodi_leftovers` from `config.json`, otherwise off) |
+| `--no-german-title` | Use the original title instead of the German title |
+| `--sleep SEC` | Pause between API requests (default: 0.5) |
+| `--language LANGCODE` | Language code for TMDB queries (default: `language` from `config.json`, otherwise `de-DE`) |
+| `--selection-timeout SEC` | Wait time during match selection, after which option 1 is used automatically (default: `selection_timeout` from `config.json`, otherwise 8; `0` = unlimited) |
+
+### API keys
+
+| Option | Meaning |
+|---|---|
+| `--omdb-key KEY` | Provide the OMDb key directly |
+| `--omdb-key-file FILE` | File containing the OMDb key |
+| `--tmdb-key KEY` | Provide the TMDB key directly |
+| `--tmdb-key-file FILE` | File containing the TMDB key |
+
+### Logs and undo
+
+| Option | Meaning |
+|---|---|
+| `--undo-dir PATH` | Where undo logs are stored (default: `undo/`) |
+| `--no-undo-log` | Don't write an undo log (not recommended) |
+| `--script-out FILE` | Save planned actions as a bash script |
+
+---
+
+## Batch processing and progress
+
+By default, **10 folders** are processed per run (configurable via `batch_size` in [`.config/config.json`](#global-configuration) or `-n`/`--limit`). Progress goes into `.config/state.json` - saved after every single movie, so it's crash- and interrupt-safe.
+
+```
+Run 1:  12 open  →  10 processed  →  "Still open: 2 folders"
+Run 2:  2 open   →  2 processed
+Run 3:  "All done – nothing left to do."
+```
+
+Finished movies are recorded under both the old **and** new folder name, so they don't show up again after being renamed. Skipped folders (no match) are retried by default on every run - permanently left out with `--skip-failed`.
+
+**No progress is saved in a dry run**, so a preview can be repeated as often as needed.
+
+Progress is tracked separately per base directory; multiple libraries therefore don't interfere with each other.
+
+---
+
+## Undo – reverting changes
+
+Every run with `--apply` writes a bash script with a run number and timestamp:
+
+```
+undo/undo_run-0003_2026-05-14_21-07-33.sh
+```
+
+Head of the log:
+
+```bash
+# UNDO LOG - generated by movie_renamer.py
 #
-# Lauf-Nummer : 3
-# Gestartet   : 2026-05-14 21:07:33
-# Beendet     : 2026-05-14 21:09:02
-# Filme       : 10
+# Run number  : 3
+# Started     : 2026-05-14 21:07:33
+# Finished    : 2026-05-14 21:09:02
+# Movies      : 10
 ```
 
-Kompletten Lauf zurückdrehen:
+Revert an entire run:
 
 ```bash
-bash undo/undo_lauf-0003_2026-05-14_21-07-33.sh
+bash undo/undo_run-0003_2026-05-14_21-07-33.sh
 ```
 
-Die Befehle stehen in **umgekehrter Reihenfolge**: Da beim Umbenennen erst die Dateien und dann der Ordner angefasst werden, muss rückwärts zuerst der Ordner zurückbenannt werden – sonst zeigen alle Dateipfade ins Leere. Verschobene Untertitel wandern in ihren `sub`-Ordner zurück, der dafür neu angelegt wird.
+The commands are in **reverse order**: since renaming touches the files first and then the folder, undoing it must rename the folder back first and then the files - otherwise all the file paths would point nowhere. Moved subtitles move back into their `sub` folder, which is recreated for that purpose.
 
-**Einzige Ausnahme:** Gelöschte Kodi-Restordner lassen sich nicht wiederherstellen. Sie werden im Protokollkopf als Kommentar aufgeführt, damit nachvollziehbar bleibt, was entfernt wurde.
+**Only exception:** deleted Kodi leftover folders cannot be restored. They're listed as a comment in the log header, so it stays traceable what was removed.
 
-### Alternative: Vorab-Skript statt Sofortausführung
+### Alternative: pre-generated script instead of immediate execution
 
-Mit `--script-out` werden alle Aktionen in ein Bash-Skript geschrieben, statt sie auszuführen. So lässt sich jeder einzelne Befehl vorher prüfen und bei Bedarf anpassen:
+With `--script-out`, all actions are written into a bash script instead of being executed. This lets every single command be reviewed beforehand and adjusted if needed:
 
 ```bash
-python3 movie_renamer.py -d /mnt/nas/filme --script-out plan.sh
-less plan.sh          # prüfen
-bash plan.sh          # ausführen
+python3 movie_renamer.py -d /mnt/nas/movies --script-out plan.sh
+less plan.sh          # review
+bash plan.sh          # run
 ```
 
 ---
 
-## NAS per CIFS einbinden (WSL/Ubuntu)
+## Mounting a NAS via CIFS (WSL/Ubuntu)
 
 ```bash
 sudo apt install cifs-utils
-sudo mkdir -p /mnt/nas/filme
+sudo mkdir -p /mnt/nas/movies
 
 sudo tee /etc/nas-credentials > /dev/null <<'EOF'
-username=DEIN_NAS_USER
-password=DEIN_PASSWORT
+username=YOUR_NAS_USER
+password=YOUR_PASSWORD
 domain=WORKGROUP
 EOF
 sudo chmod 600 /etc/nas-credentials
 
-sudo mount -t cifs //NAS-IP/Filme /mnt/nas/filme \
+sudo mount -t cifs //NAS-IP/Movies /mnt/nas/movies \
   -o credentials=/etc/nas-credentials,vers=3.0,iocharset=utf8,\
 uid=$(id -u),gid=$(id -g),file_mode=0777,dir_mode=0777
 ```
 
-Dauerhaft in `/etc/fstab`:
+Permanently in `/etc/fstab`:
 
 ```
-//NAS-IP/Filme /mnt/nas/filme cifs credentials=/etc/nas-credentials,vers=3.0,iocharset=utf8,uid=1000,gid=1000,file_mode=0777,dir_mode=0777,_netdev,x-systemd.automount 0 0
+//NAS-IP/Movies /mnt/nas/movies cifs credentials=/etc/nas-credentials,vers=3.0,iocharset=utf8,uid=1000,gid=1000,file_mode=0777,dir_mode=0777,_netdev,x-systemd.automount 0 0
 ```
 
-**Wichtige Optionen:**
+**Important options:**
 
-- `iocharset=utf8` – ohne dies gibt es Probleme mit Umlauten in Filmtiteln
-- `uid`/`gid` – sonst gehört alles `root` und das Skript darf nicht umbenennen
-- `file_mode`/`dir_mode` – CIFS kennt keine echten Unix-Rechte
+- `iocharset=utf8` – without this there are problems with accented/special characters in movie titles
+- `uid`/`gid` – otherwise everything belongs to `root` and the script isn't allowed to rename
+- `file_mode`/`dir_mode` – CIFS doesn't have real Unix permissions
 
-Die vom Skript entfernten Zeichen (`< > : " / \ | ? *`) sind genau jene, die auch SMB-Freigaben nicht erlauben – das passt also zusammen.
+The characters removed by the script (`< > : " / \ | ? *`) are exactly the ones SMB shares don't allow either - so this lines up nicely.
 
 ---
 
-## Fehlerbehebung
+## Troubleshooting
 
 ### `SyntaxError: unterminated string literal`
 
-Die Datei wurde beim Kopieren beschädigt (typisch bei Copy & Paste in `nano`/`vim` mit Auto-Indent). Datei neu übertragen und prüfen:
+The file got corrupted while being transferred (typical with copy & paste into `nano`/`vim` with auto-indent). Re-transfer the file and check it:
 
 ```bash
 python3 -m py_compile movie_renamer.py && echo OK
 ```
 
-Beim Einfügen in `vim` vorher `:set paste` setzen, oder besser die Datei direkt herunterladen und nach WSL kopieren:
+Set `:set paste` before pasting into `vim`, or better, download the file directly and copy it into WSL:
 
 ```bash
-cp /mnt/c/Users/DEIN_USER/Downloads/movie_renamer.py ~/movie_rename/
+cp /mnt/c/Users/YOUR_USER/Downloads/movie_renamer.py ~/movie_rename/
 ```
 
-### `401 Unauthorized` bei OMDb
+### `401 Unauthorized` from OMDb
 
-Key ist nicht aktiviert (Bestätigungsmail prüfen) oder unvollständig – er muss genau 8 Zeichen haben:
+The key isn't activated (check the confirmation email) or is incomplete - it must be exactly 8 characters:
 
 ```bash
-wc -c .config/omdb_api_key    # sollte 8 oder 9 ergeben
-cat -A .config/omdb_api_key   # ^M am Ende = Windows-Zeilenende
+wc -c .config/omdb_api_key    # should give 8 or 9
+cat -A .config/omdb_api_key   # ^M at the end = Windows line ending
 ```
 
-Das Skript läuft trotzdem weiter und weicht auf TMDB aus.
+The script keeps running regardless and falls back to TMDB.
 
-### Keine Treffer trotz vorhandenem Film
+### No matches despite the movie existing
 
-Häufig bei gemischtsprachigen Ordnernamen (z. B. `A.Quiet.Place.Tag.Eins`). OMDb kennt fast nur Originaltitel – ein TMDB-Key mit `language=de-DE` hilft hier deutlich. Alternativ die IMDb-ID manuell eingeben, wenn das Skript danach fragt, oder in der Trefferliste `[m]` wählen.
+Common with mixed-language folder names (e.g. `A.Quiet.Place.Tag.Eins`). OMDb knows almost only original titles - a TMDB key with `language=de-DE` helps a lot here. Alternatively enter the IMDb ID manually when the script asks for it, or choose `[m]` in the match list.
 
-### `Device or resource busy` beim Umbenennen
+### `Device or resource busy` while renaming
 
-Jellyfin oder ein anderer Client greift gerade auf die Datei zu. Das Skript meldet den Fehler, bricht aber nicht ab – den Lauf einfach später wiederholen.
+Jellyfin or another client is currently accessing the file. The script reports the error but doesn't abort - just rerun it later.
 
-### Umbenennung nur der Groß-/Kleinschreibung schlägt fehl
+### Renaming only the case fails
 
-CIFS-Freigaben sind case-insensitiv wie Windows. Falls das auftritt, hilft ein Zwischenschritt über einen temporären Namen.
+CIFS shares are case-insensitive like Windows. If that happens, an intermediate step via a temporary name helps.
 
 ---
 
-## Lizenz und Haftung
+## License and liability
 
-Das Skript verändert Dateien und Ordner. Trotz Dry-Run-Standard, Vorschau und Undo-Protokoll gilt: **Vor dem ersten `--apply` ein Backup anlegen** oder zunächst an einer Kopie testen.
+The script modifies files and folders. Despite the dry-run default, preview, and undo log: **make a backup before the first `--apply`**, or test on a copy first.

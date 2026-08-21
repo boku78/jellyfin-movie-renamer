@@ -1,20 +1,23 @@
-# API-Keys und Fortschritt - enthalten Zugangsdaten bzw. lokalen Zustand.
-# .config/config.json ist bewusst NICHT ausgeschlossen: enthaelt keine
-# Geheimnisse und darf versioniert werden.
+# API keys and progress - contain credentials or local state.
+# .config/config.json is deliberately NOT excluded: it contains no
+# secrets and may be versioned.
 *_api_key
 *_api_key.txt
 .config/state.json
 
-# Undo-Protokolle sind lauf- und rechnerspezifisch
+# Undo logs are run- and machine-specific
 undo/
+undo_run-*.sh
+undo_run*
 undo_lauf-*.sh
 undo_lauf*
 
-# Mit --script-out erzeugte Aktionsskripte
+# Action scripts generated with --script-out
 plan.sh
 
 __pycache__/
 *.pyc
 
-# Ignore own rename-Bash-Script
+# Ignore local rename bash script
+rename.sh
 umbenennen.sh

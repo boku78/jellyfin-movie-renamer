@@ -4,33 +4,33 @@
 movie_renamer.py
 ================
 
-Benennt Filmordner und -dateien nach dem Jellyfin-Namensschema um. Die
-Filmdaten kommen aus OMDb, TMDB oder IMDB (in dieser Reihenfolge).
+Renames movie folders and files according to the Jellyfin naming scheme.
+Movie data comes from OMDb, TMDB, or IMDB (in that order).
 
-    Movie Name (Jahr) [imdbid-ttXXXXXXX]/
-        Movie Name (Jahr) [imdbid-ttXXXXXXX].mkv
-        Movie Name (Jahr) [imdbid-ttXXXXXXX].de.srt
+    Movie Name (Year) [imdbid-ttXXXXXXX]/
+        Movie Name (Year) [imdbid-ttXXXXXXX].mkv
+        Movie Name (Year) [imdbid-ttXXXXXXX].de.srt
 
-Referenz: https://jellyfin.org/docs/general/server/media/movies
+Reference: https://jellyfin.org/docs/general/server/media/movies
 
-Projektstruktur (alles in sich geschlossen, nichts im Home-Verzeichnis):
+Project structure (fully self-contained, nothing in the home directory):
 
     movie_rename/
-        movie_renamer.py    dieses Skript
-        README.md           ausführliche Dokumentation
-        .config/            API-Keys, Konfiguration (config.json) und Fortschritt (state.json)
-        undo/               Undo-Protokolle, ein Bash-Skript pro Lauf
+        movie_renamer.py    this script
+        README.md           detailed documentation
+        .config/            API keys, configuration (config.json), and progress (state.json)
+        undo/                undo logs, one bash script per run
 
-Ausführliche Dokumentation, Einrichtung der API-Keys und Beispiele stehen in
-der README.md neben diesem Skript. Eine Übersicht aller Optionen liefert:
+Detailed documentation, API key setup, and examples are in README.md next
+to this script. An overview of all options is available via:
 
     python3 movie_renamer.py --help
 
-WICHTIG: Standardmäßig läuft das Skript im DRY-RUN Modus - es wird nichts
-verändert, nur angezeigt, was passieren würde. Erst '--apply' führt die
-Umbenennungen wirklich durch.
+IMPORTANT: By default the script runs in DRY-RUN mode - nothing is
+changed, only what would happen is shown. Only '--apply' actually
+performs the renames.
 
-Benötigte Pakete:
+Required packages:
     pip install requests
 """
 
@@ -54,7 +54,7 @@ import requests
 __version__ = "1.5.0"
 
 # ---------------------------------------------------------------------------
-# Konfiguration
+# Configuration
 # ---------------------------------------------------------------------------
 
 VIDEO_EXTENSIONS = {
@@ -62,15 +62,15 @@ VIDEO_EXTENSIONS = {
     ".ts", ".m2ts", ".vob", ".webm", ".flv",
 }
 
-# Untertitel-Dateiendungen (für die Verarbeitung des 'sub'-Unterordners)
+# Subtitle file extensions (for processing the 'sub' subfolder)
 SUBTITLE_EXTENSIONS = {".srt", ".sub", ".idx", ".ass", ".ssa", ".vtt", ".sup", ".smi"}
 
-# Unterordner, deren Inhalt in den Hauptordner verschoben werden soll.
-# Namen werden case-insensitive verglichen.
+# Subfolders whose contents should be moved into the main folder.
+# Names are compared case-insensitively.
 SUBTITLE_DIR_NAMES = {"sub", "subs", "subtitle", "subtitles", "untertitel"}
 
-# Erkennung der Sprache anhand des Untertitel-Dateinamens -> ISO-639-1-Code,
-# den Jellyfin als Suffix versteht (z.B. 'Film (2019).de.srt').
+# Language detection based on the subtitle filename -> ISO-639-1 code,
+# which Jellyfin understands as a suffix (e.g. 'Movie (2019).de.srt').
 SUBTITLE_LANGUAGE_HINTS = {
     "de": "de", "ger": "de", "deu": "de", "german": "de", "deutsch": "de",
     "en": "en", "eng": "en", "english": "en", "englisch": "en",
@@ -85,7 +85,7 @@ SUBTITLE_LANGUAGE_HINTS = {
     "pl": "pl", "pol": "pl", "polish": "pl",
 }
 
-# Zusätzliche Jellyfin-Flags, die aus Untertitel-Dateinamen übernommen werden
+# Additional Jellyfin flags picked up from subtitle filenames
 SUBTITLE_FLAG_HINTS = {
     "forced": "forced", "foreign": "forced",
     "sdh": "sdh", "cc": "cc", "hi": "sdh",
@@ -93,31 +93,32 @@ SUBTITLE_FLAG_HINTS = {
 }
 
 # ---------------------------------------------------------------------------
-# Verzeichnisstruktur
+# Directory structure
 # ---------------------------------------------------------------------------
-# Alle Daten des Skripts liegen im Projektverzeichnis neben movie_renamer.py:
+# All of the script's data lives in the project directory next to
+# movie_renamer.py:
 #
 #     movie_rename/
 #     |-- movie_renamer.py
 #     |-- README.md
-#     |-- .config/          API-Keys, Konfiguration und Fortschritt
+#     |-- .config/          API keys, configuration, and progress
 #     |   |-- omdb_api_key
 #     |   |-- tmdb_api_key
-#     |   |-- config.json   globale Einstellungen (Sprache, Stapelgroesse, ...)
+#     |   |-- config.json   global settings (language, batch size, ...)
 #     |   \-- state.json
-#     \-- undo/             Undo-Protokolle, ein Bash-Skript pro Lauf
+#     \-- undo/             undo logs, one bash script per run
 #
-# Damit ist das Projekt in sich geschlossen und laesst sich verschieben oder
-# sichern, ohne dass Konfiguration im Home-Verzeichnis zurueckbleibt.
+# This keeps the project self-contained and lets it be moved or backed up
+# without leaving configuration behind in the home directory.
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = SCRIPT_DIR / ".config"
 UNDO_DIR = SCRIPT_DIR / "undo"
 
-# Dateien, in denen (in dieser Reihenfolge) nach API-Keys gesucht wird,
-# falls diese nicht per Kommandozeile uebergeben wurden. Das Projekt-
-# verzeichnis hat Vorrang; die Pfade im Home-Verzeichnis bleiben als
-# Rueckfallebene erhalten, damit bestehende Installationen weiter laufen.
+# Files that are searched (in this order) for API keys if none were
+# passed on the command line. The project directory takes precedence;
+# the paths in the home directory remain as a fallback so existing
+# installations keep working.
 OMDB_KEY_FILES = [
     CONFIG_DIR / "omdb_api_key",
     SCRIPT_DIR / "omdb_api_key.txt",
@@ -134,37 +135,37 @@ TMDB_KEY_FILES = [
     Path(".tmdb_api_key"),
 ]
 
-# Zustandsdatei: merkt sich, welche Ordner bereits verarbeitet wurden,
-# damit ein erneuter Aufruf dort weitermacht, wo zuletzt aufgehoert wurde.
+# State file: remembers which folders have already been processed, so a
+# repeated run continues where it last left off.
 DEFAULT_STATE_FILE = CONFIG_DIR / "state.json"
 
-# Verzeichnis, in dem die Undo-Protokolle (Bash-Skripte) abgelegt werden.
+# Directory where the undo logs (bash scripts) are stored.
 DEFAULT_UNDO_DIR = UNDO_DIR
 
-# Globale Konfigurationsdatei (siehe load_config()).
+# Global configuration file (see load_config()).
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "config.json"
 
-# Anzahl der Ordner, die pro Aufruf maximal bearbeitet werden.
+# Number of folders processed per run at most.
 DEFAULT_BATCH_SIZE = 10
 
-# Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in
-# dieser Sprache, siehe tmdb_search()/tmdb_lookup_by_imdb_id()).
+# Language code for TMDB queries (returns the title directly in this
+# language on a match, see tmdb_search()/tmdb_lookup_by_imdb_id()).
 DEFAULT_LANGUAGE = "de-DE"
 
-# Zeit in Sekunden, die bei der Treffer-Auswahl auf eine Eingabe gewartet
-# wird, bevor automatisch Option 1 (bester Treffer) verwendet wird.
-# 0 (oder kleiner) schaltet den Timer aus und wartet unbegrenzt.
+# Time in seconds to wait for input during match selection before
+# automatically using option 1 (best match).
+# 0 (or less) disables the timer and waits indefinitely.
 DEFAULT_SELECTION_TIMEOUT = 8.0
 
-# Ob alte Kodi/XBMC-Restordner (extrathumbs, extrafanart, ...) gelöscht
-# werden dürfen. Bewusst standardmäßig AUS (sicherer Default) - gelöschte
-# Ordner sind nicht wiederherstellbar, auch nicht über das Undo-Protokoll.
-# Muss explizit in config.json auf true/yes gesetzt (oder per CLI-Flag
-# aktiviert) werden, damit tatsächlich gelöscht wird.
+# Whether old Kodi/XBMC leftover folders (extrathumbs, extrafanart, ...)
+# may be deleted. Deliberately OFF by default (safe default) - deleted
+# folders cannot be restored, not even via the undo log. Must be
+# explicitly set to true/yes in config.json (or enabled via CLI flag)
+# for deletion to actually happen.
 DEFAULT_DELETE_KODI_LEFTOVERS = False
 
-# Werte aus DEFAULT_CONFIG landen 1:1 in einer neu angelegten config.json
-# und dienen als Rückfallebene für fehlende/ungültige Einträge darin.
+# Values from DEFAULT_CONFIG go 1:1 into a newly created config.json and
+# serve as a fallback for missing/invalid entries in it.
 DEFAULT_CONFIG: dict = {
     "language": DEFAULT_LANGUAGE,
     "batch_size": DEFAULT_BATCH_SIZE,
@@ -172,11 +173,11 @@ DEFAULT_CONFIG: dict = {
     "delete_kodi_leftovers": DEFAULT_DELETE_KODI_LEFTOVERS,
 }
 
-# Dateien mit diesen exakten Namen (ohne Endung) werden von Jellyfin per
-# festem Namen erkannt und sollten NICHT umbenannt werden.
-# Wichtig: Die Bild-/Metadaten-Namen gelten nur für Nicht-Video-Dateien -
-# eine Datei 'movie.avi' ist ein Film und soll sehr wohl umbenannt werden,
-# während 'movie.jpg' das Poster ist und bleiben muss.
+# Files with these exact names (without extension) are recognized by
+# Jellyfin via a fixed name and should NOT be renamed.
+# Important: the image/metadata names only apply to non-video files - a
+# file 'movie.avi' is a movie and should indeed be renamed, while
+# 'movie.jpg' is the poster and must stay.
 JELLYFIN_FIXED_IMAGE_NAMES = {
     "poster", "folder", "cover", "default", "movie",
     "backdrop", "fanart", "background", "art", "banner", "logo",
@@ -184,15 +185,15 @@ JELLYFIN_FIXED_IMAGE_NAMES = {
     "discart", "clearart",
 }
 
-# Diese Namen sind auch als Video gültig (Extras) und bleiben immer unangetastet.
+# These names are also valid as videos (extras) and are always left untouched.
 JELLYFIN_FIXED_VIDEO_NAMES = {"trailer", "sample"}
 
-# Verbotene Zeichen laut Jellyfin-Doku
+# Forbidden characters per Jellyfin docs
 FORBIDDEN_CHARS = r'<>:"/\|?*'
 
-# Alte Unterordner, die typischerweise von Kodi/XBMC-Scrapern (z.B. dem
-# "Local Information" / TMDb-Scraper) angelegt wurden und für Jellyfin
-# überflüssig bzw. störend sind. Namen werden case-insensitive verglichen.
+# Old subfolders typically created by Kodi/XBMC scrapers (e.g. the
+# "Local Information" / TMDb scraper) that are redundant or disruptive
+# for Jellyfin. Names are compared case-insensitively.
 KODI_LEFTOVER_DIR_NAMES = {
     "extrathumbs",
     "extrafanart",
@@ -202,10 +203,10 @@ KODI_LEFTOVER_DIR_NAMES = {
     ".thumbs",
     "metadata",
     ".metadata",
-    "@eadir",       # Synology NAS Thumbnail-Cache
+    "@eadir",       # Synology NAS thumbnail cache
 }
 
-# Scene-/Release-Tags, die beim Bereinigen des Ordnernamens entfernt werden
+# Scene/release tags removed while cleaning up the folder name
 NOISE_PATTERN = re.compile(
     r"""(?ix)
     \b(
@@ -221,16 +222,16 @@ NOISE_PATTERN = re.compile(
 )
 
 # ---------------------------------------------------------------------------
-# Erkennung von Schnittfassungen / Editionen (Jellyfin "Multiple Versions")
+# Detecting cuts / editions (Jellyfin "Multiple Versions")
 # ---------------------------------------------------------------------------
-# Laut Jellyfin-Doku muss der Dateiname ZEICHENGENAU mit dem Ordnernamen
-# beginnen, gefolgt von ' - ' und einem frei wählbaren Label:
+# Per the Jellyfin docs, the filename must start CHARACTER-FOR-CHARACTER
+# with the folder name, followed by ' - ' and a free-form label:
 #     Movie (2021) [imdbid-tt123] - Directors Cut.mkv
-# Nur so werden die Dateien als Versionen DESSELBEN Films gruppiert statt
-# als eigenständige Filme behandelt.
+# Only then does Jellyfin group the files as versions of the SAME movie
+# instead of treating them as separate movies.
 #
-# Reihenfolge ist wichtig: spezifischere Muster stehen vor allgemeineren
-# (z.B. 'Ultimate Directors Cut' vor 'Directors Cut').
+# Order matters: more specific patterns come before more general ones
+# (e.g. 'Ultimate Directors Cut' before 'Directors Cut').
 EDITION_PATTERNS: list[tuple[str, str]] = [
     (r"ultimate\W*director'?s?\W*cut",       "Ultimate Directors Cut"),
     (r"final\W*director'?s?\W*cut",          "Final Directors Cut"),
@@ -263,8 +264,8 @@ EDITION_REGEXES: list[tuple[re.Pattern[str], str]] = [
     for pat, label in EDITION_PATTERNS
 ]
 
-# Auflösungs-Labels: Jellyfin sortiert Versionen, die auf 'p' oder 'i' enden,
-# absteigend nach Auflösung - deshalb als Label brauchbar.
+# Resolution labels: Jellyfin sorts versions ending in 'p' or 'i' in
+# descending order of resolution - hence useful as a label.
 RESOLUTION_REGEX = re.compile(r"(?i)(?<![a-z0-9])(2160p|1080p|1080i|720p|576p|480p|4k|uhd)(?![a-z0-9])")
 
 RESOLUTION_CANONICAL = {
@@ -278,13 +279,13 @@ class ImdbCandidate:
     imdb_id: str
     title: str
     year: Optional[str]
-    kind: str  # z.B. "feature", "tvMovie", ...
-    source: str = "imdb"  # "omdb", "tmdb" oder "imdb" - zeigt, woher der Treffer stammt
-    tmdb_id: Optional[str] = None  # nur bei source == "tmdb" gesetzt, bis imdb_id aufgelöst ist
+    kind: str  # e.g. "feature", "tvMovie", ...
+    source: str = "imdb"  # "omdb", "tmdb", or "imdb" - shows where the match came from
+    tmdb_id: Optional[str] = None  # only set when source == "tmdb", until imdb_id is resolved
 
 
 # ---------------------------------------------------------------------------
-# API-Keys aus Datei / Umgebungsvariable laden
+# Load API keys from file / environment variable
 # ---------------------------------------------------------------------------
 
 def load_api_key(
@@ -295,27 +296,27 @@ def load_api_key(
     label: str = "API",
 ) -> Optional[str]:
     """
-    Ermittelt einen API-Key in folgender Reihenfolge:
-      1) direkt per Kommandozeile übergeben (--omdb-key / --tmdb-key)
-      2) aus einer explizit angegebenen Datei (--omdb-key-file / --tmdb-key-file)
-      3) aus der Umgebungsvariable (OMDB_API_KEY / TMDB_API_KEY)
-      4) aus einer der Standard-Dateien (siehe OMDB_KEY_FILES / TMDB_KEY_FILES)
+    Determines an API key in the following order:
+      1) passed directly on the command line (--omdb-key / --tmdb-key)
+      2) from an explicitly specified file (--omdb-key-file / --tmdb-key-file)
+      3) from the environment variable (OMDB_API_KEY / TMDB_API_KEY)
+      4) from one of the default files (see OMDB_KEY_FILES / TMDB_KEY_FILES)
 
-    In den Dateien wird die erste nicht-leere Zeile verwendet, die kein
-    Kommentar ('#') ist. Zeilen der Form 'KEY=wert' werden ebenfalls
-    unterstützt, damit z.B. eine gemeinsame .env-Datei genutzt werden kann.
+    The first non-empty line that isn't a comment ('#') is used from the
+    files. Lines of the form 'KEY=value' are also supported, so e.g. a
+    shared .env file can be used.
     """
     if cli_value:
         return cli_value.strip()
 
     candidate_files = list(key_files)
     if explicit_file is not None:
-        # Explizit angegebene Datei hat Vorrang vor den Standardpfaden.
+        # An explicitly specified file takes precedence over the default paths.
         candidate_files = [explicit_file] + candidate_files
 
     env_value = os.environ.get(env_var)
     if env_value and env_value.strip():
-        print(f"  [INFO] {label}-Key aus Umgebungsvariable {env_var} geladen.")
+        print(f"  [INFO] {label} key loaded from environment variable {env_var}.")
         return env_value.strip()
 
     for path in candidate_files:
@@ -326,36 +327,36 @@ def load_api_key(
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
-                # Optional 'OMDB_API_KEY=abc123' unterstützen
+                # Optionally support 'OMDB_API_KEY=abc123'
                 if "=" in line:
                     name, _, value = line.partition("=")
                     if name.strip().upper() in (env_var, "API_KEY", "KEY"):
                         line = value.strip()
                     elif name.strip().upper().endswith("_API_KEY"):
-                        continue  # anderer Key in derselben Datei -> überspringen
+                        continue  # a different key in the same file -> skip
                 line = line.strip().strip('"').strip("'")
                 if line:
-                    print(f"  [INFO] {label}-Key geladen aus: {path}")
+                    print(f"  [INFO] {label} key loaded from: {path}")
                     return line
         except OSError as exc:
-            print(f"  [WARN] Konnte Key-Datei '{path}' nicht lesen: {exc}")
+            print(f"  [WARN] Could not read key file '{path}': {exc}")
 
     if explicit_file is not None and not explicit_file.is_file():
-        print(f"  [WARN] Angegebene Key-Datei existiert nicht: {explicit_file}")
+        print(f"  [WARN] Specified key file does not exist: {explicit_file}")
 
     return None
 
 
 # ---------------------------------------------------------------------------
-# Globale Konfiguration (Sprache, Stapelgröße, ...)
+# Global configuration (language, batch size, ...)
 # ---------------------------------------------------------------------------
 
 def config_bool(value, default: bool = False) -> bool:
     """
-    Interpretiert einen config.json-Wert tolerant als Bool: True sowie die
-    Strings 'true'/'yes' (Gross-/Kleinschreibung egal) gelten als aktiviert,
-    False sowie 'false'/'no' als deaktiviert. Alles andere (fehlender Wert,
-    unbekannter String, ...) liefert 'default'.
+    Tolerantly interprets a config.json value as a bool: True as well as
+    the strings 'true'/'yes' (case-insensitive) count as enabled, False
+    as well as 'false'/'no' as disabled. Anything else (missing value,
+    unknown string, ...) returns 'default'.
     """
     if isinstance(value, bool):
         return value
@@ -370,19 +371,19 @@ def config_bool(value, default: bool = False) -> bool:
 
 def load_config(path: Path) -> dict:
     """
-    Lädt die globale Konfiguration aus 'path' (JSON) und ergänzt fehlende
-    Einträge mit den Standardwerten aus DEFAULT_CONFIG.
+    Loads the global configuration from 'path' (JSON) and fills in
+    missing entries with the defaults from DEFAULT_CONFIG.
 
-    Existiert die Datei noch nicht, wird sie mit den Standardwerten neu
-    angelegt, damit sie sich leicht auffindbar von Hand anpassen lässt
-    (z.B. 'language', 'batch_size' oder 'selection_timeout'). Kommen durch
-    ein Skript-Update neue Schlüssel hinzu, die in einer bereits
-    bestehenden Datei fehlen, werden sie automatisch ergänzt (bestehende
-    Werte bleiben dabei unangetastet) - so bleibt config.json immer
-    vollständig, ohne sie von Hand nachpflegen zu müssen.
+    If the file doesn't exist yet, it is created with the default
+    values so it can easily be found and adjusted by hand (e.g.
+    'language', 'batch_size', or 'selection_timeout'). If a script
+    update introduces new keys that are missing from an already
+    existing file, they are automatically added (existing values are
+    left untouched) - so config.json always stays complete without
+    having to be maintained by hand.
 
-    Kommandozeilenargumente haben weiterhin Vorrang vor der
-    Konfigurationsdatei.
+    Command-line arguments still take precedence over the configuration
+    file.
     """
     config = dict(DEFAULT_CONFIG)
 
@@ -392,15 +393,15 @@ def load_config(path: Path) -> dict:
             path.write_text(
                 json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
-            print(f"  [INFO] Neue Konfigurationsdatei angelegt: {path}")
+            print(f"  [INFO] New configuration file created: {path}")
         except OSError as exc:
-            print(f"  [WARN] Konnte Konfigurationsdatei '{path}' nicht anlegen: {exc}")
+            print(f"  [WARN] Could not create configuration file '{path}': {exc}")
         return config
 
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        print(f"  [WARN] Konfigurationsdatei '{path}' nicht lesbar ({exc}). Verwende Standardwerte.")
+        print(f"  [WARN] Configuration file '{path}' unreadable ({exc}). Using defaults.")
         return config
 
     if not isinstance(loaded, dict):
@@ -414,38 +415,38 @@ def load_config(path: Path) -> dict:
             path.write_text(
                 json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
-            print(f"  [INFO] Konfigurationsdatei um neue Standardwerte ergänzt: {', '.join(missing_keys)}")
+            print(f"  [INFO] Configuration file updated with new defaults: {', '.join(missing_keys)}")
         except OSError as exc:
-            print(f"  [WARN] Konnte Konfigurationsdatei '{path}' nicht aktualisieren: {exc}")
+            print(f"  [WARN] Could not update configuration file '{path}': {exc}")
 
     return config
 
 
 # ---------------------------------------------------------------------------
-# Zustandsspeicher: bereits verarbeitete Ordner merken
+# State store: remember already-processed folders
 # ---------------------------------------------------------------------------
 
 class StateStore:
     """
-    Merkt sich pro Basisverzeichnis, welche Filmordner bereits verarbeitet
-    wurden, und zählt die Läufe durch. Dadurch kann das Skript in mehreren
-    Durchgängen (z.B. je 10 Ordner) abgearbeitet werden und macht beim
-    nächsten Aufruf genau dort weiter, wo es aufgehört hat.
+    Remembers, per base directory, which movie folders have already been
+    processed, and counts the runs. This lets the script be worked
+    through in multiple passes (e.g. 10 folders at a time), continuing
+    exactly where it left off on the next call.
 
-    Gespeichert wird als JSON:
+    Stored as JSON:
         {
           "run_counter": 3,
           "libraries": {
-            "/mnt/nas/filme": {
-              "done":    {"Alter Ordnername": {...}},
-              "skipped": {"Anderer Ordner":   {...}}
+            "/mnt/nas/movies": {
+              "done":    {"Old folder name": {...}},
+              "skipped": {"Other folder":    {...}}
             }
           }
         }
 
-    'done' = erfolgreich umbenannt, wird nicht erneut angefasst.
-    'skipped' = kein Treffer / übersprungen; wird standardmäßig bei jedem
-    Lauf erneut versucht (mit --skip-failed dauerhaft überspringen).
+    'done' = successfully renamed, won't be touched again.
+    'skipped' = no match / skipped; retried by default on every run
+    (permanently skip with --skip-failed).
     """
 
     def __init__(self, path: Path, library: Path) -> None:
@@ -464,8 +465,8 @@ class StateStore:
                 self.data.update(loaded)
                 self.data.setdefault("libraries", {})
         except (OSError, json.JSONDecodeError) as exc:
-            print(f"[WARN] Zustandsdatei '{self.path}' nicht lesbar ({exc}).")
-            print("       Es wird mit leerem Zustand fortgefahren.")
+            print(f"[WARN] State file '{self.path}' unreadable ({exc}).")
+            print("       Continuing with an empty state.")
 
     @property
     def _lib(self) -> dict:
@@ -473,7 +474,7 @@ class StateStore:
         return libs.setdefault(self.library, {"done": {}, "skipped": {}})
 
     def next_run_number(self) -> int:
-        """Erhöht den Laufzähler und liefert die neue Nummer."""
+        """Increments the run counter and returns the new number."""
         self.data["run_counter"] = int(self.data.get("run_counter", 0)) + 1
         return self.data["run_counter"]
 
@@ -492,12 +493,12 @@ class StateStore:
         }
         done = self._lib.setdefault("done", {})
         done[old_name] = entry
-        # WICHTIG: Auch unter dem NEUEN Namen eintragen. Nach dem Umbenennen
-        # taucht der Ordner beim nächsten Lauf unter dem neuen Namen auf und
-        # würde sonst erneut verarbeitet werden.
+        # IMPORTANT: also record it under the NEW name. After renaming,
+        # the folder shows up under the new name on the next run and
+        # would otherwise be processed again.
         if new_name and new_name != old_name:
             done[new_name] = dict(entry, renamed_from=old_name)
-        # Falls der Ordner früher als übersprungen markiert war, aufräumen.
+        # Clean up if the folder was previously marked as skipped.
         self._lib.get("skipped", {}).pop(old_name, None)
         self._lib.get("skipped", {}).pop(new_name, None)
 
@@ -509,7 +510,7 @@ class StateStore:
         }
 
     def stats(self) -> tuple[int, int]:
-        # Alias-Einträge (unter dem neuen Ordnernamen) nicht doppelt zählen.
+        # Don't double-count alias entries (under the new folder name).
         done = self._lib.get("done", {})
         unique_done = sum(1 for v in done.values() if "renamed_from" not in v)
         return unique_done, len(self._lib.get("skipped", {}))
@@ -521,38 +522,37 @@ class StateStore:
                 json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8"
             )
         except OSError as exc:
-            print(f"[FEHLER] Konnte Zustandsdatei nicht schreiben: {exc}")
+            print(f"[ERROR] Could not write state file: {exc}")
 
     def reset_library(self) -> None:
-        """Vergisst den Fortschritt für das aktuelle Basisverzeichnis."""
+        """Forgets the progress for the current base directory."""
         self.data.setdefault("libraries", {})[self.library] = {"done": {}, "skipped": {}}
 
 
 # ---------------------------------------------------------------------------
-# Undo-Protokoll: Bash-Skript, das ALLE Änderungen rückgängig macht
+# Undo log: bash script that reverts ALL changes
 # ---------------------------------------------------------------------------
 
 class UndoLog:
     """
-    Protokolliert jede tatsächlich durchgeführte Änderung und schreibt daraus
-    ein Bash-Skript, mit dem sich der komplette Lauf rückgängig machen lässt.
+    Logs every change actually performed and writes a bash script from
+    it that can undo the entire run.
 
-    Die Undo-Befehle werden in UMGEKEHRTER Reihenfolge ausgegeben: Da beim
-    Umbenennen erst die Dateien und dann der Ordner angefasst werden, muss
-    beim Zurücksetzen erst der Ordner und dann die Dateien zurückbenannt
-    werden - sonst zeigen die Dateipfade ins Leere.
+    The undo commands are emitted in REVERSE order: since renaming
+    touches the files first and then the folder, undoing it must rename
+    the folder back first and then the files - otherwise the file paths
+    would point nowhere.
 
-    Gelöschte Kodi-Restordner können NICHT wiederhergestellt werden; das
-    Skript vermerkt sie als Kommentar, damit nachvollziehbar bleibt, was
-    entfernt wurde.
+    Deleted Kodi leftover folders CANNOT be restored; the script notes
+    them as a comment so it stays traceable what was removed.
     """
 
     def __init__(self, path: Optional[Path], run_number: int) -> None:
         self.path = path
         self.run_number = run_number
         self.started = time.strftime("%Y-%m-%d %H:%M:%S")
-        self.entries: list[str] = []       # Undo-Befehle (werden umgedreht)
-        self.notes: list[str] = []         # nicht umkehrbare Aktionen
+        self.entries: list[str] = []       # undo commands (get reversed)
+        self.notes: list[str] = []         # non-reversible actions
         self.movie_count = 0
 
     @property
@@ -569,17 +569,17 @@ class UndoLog:
             self.entries.append(f"# --- {old_name}  =>  {new_name} ---")
 
     def record_move(self, src: Path, dst: Path) -> None:
-        """Merkt sich eine Verschiebung/Umbenennung, um sie umkehren zu können."""
+        """Records a move/rename so it can be undone."""
         if self.enabled:
             self.entries.append(f"mv -n -- {self.q(dst)} {self.q(src)}")
 
     def record_rmdir(self, path: Path) -> None:
-        """Ein entfernter (leerer) Ordner kann einfach neu angelegt werden."""
+        """A removed (empty) folder can simply be recreated."""
         if self.enabled:
             self.entries.append(f"mkdir -p -- {self.q(path)}")
 
     def record_deleted_dir(self, path: Path) -> None:
-        """Gelöschte Ordner mit Inhalt sind nicht wiederherstellbar."""
+        """Deleted folders with content cannot be restored."""
         if self.enabled:
             self.notes.append(str(path))
 
@@ -592,32 +592,32 @@ class UndoLog:
         header = [
             "#!/usr/bin/env bash",
             "#",
-            "# UNDO-Protokoll - erzeugt von movie_renamer.py",
+            "# UNDO LOG - generated by movie_renamer.py",
             "#",
-            f"# Lauf-Nummer : {self.run_number}",
-            f"# Gestartet   : {self.started}",
-            f"# Beendet     : {time.strftime('%Y-%m-%d %H:%M:%S')}",
-            f"# Filme       : {self.movie_count}",
+            f"# Run number  : {self.run_number}",
+            f"# Started     : {self.started}",
+            f"# Finished    : {time.strftime('%Y-%m-%d %H:%M:%S')}",
+            f"# Movies      : {self.movie_count}",
             "#",
-            "# Dieses Skript macht ALLE Aenderungen des oben genannten Laufs",
-            "# rueckgaengig. Ausfuehren mit:",
+            "# This script undoes ALL changes from the run named above.",
+            "# Run it with:",
             f"#     bash {self.path.name}",
             "#",
-            "# Hinweis: Die Befehle stehen in umgekehrter Reihenfolge zum Lauf,",
-            "# damit Ordner vor ihren Dateien zurueckbenannt werden.",
+            "# Note: the commands are in reverse order relative to the run,",
+            "# so folders are renamed back before their files.",
             "#",
         ]
 
         if self.notes:
-            header.append("# ACHTUNG - folgende Ordner wurden GELOESCHT und koennen")
-            header.append("# NICHT wiederhergestellt werden:")
+            header.append("# WARNING - the following folders were DELETED and cannot")
+            header.append("# be restored:")
             for n in self.notes:
                 header.append(f"#   {n}")
             header.append("#")
 
         header.extend(["", "set -euo pipefail", ""])
 
-        # Undo laeuft rueckwaerts durch die aufgezeichneten Aktionen.
+        # Undo runs backwards through the recorded actions.
         body = list(reversed(self.entries))
 
         try:
@@ -626,19 +626,20 @@ class UndoLog:
             self.path.chmod(0o755)
             return self.path
         except OSError as exc:
-            print(f"[FEHLER] Konnte Undo-Protokoll nicht schreiben: {exc}")
+            print(f"[ERROR] Could not write undo log: {exc}")
             return None
 
 
 # ---------------------------------------------------------------------------
-# Bash-Skript-Ausgabe (Option --script-out)
+# Bash script output (--script-out option)
 # ---------------------------------------------------------------------------
 
 class ShellScriptWriter:
     """
-    Sammelt alle geplanten Dateisystem-Operationen als Bash-Befehle und
-    schreibt sie am Ende in eine ausführbare .sh-Datei. So lassen sich die
-    Änderungen vor dem Ausführen in Ruhe prüfen und bei Bedarf anpassen.
+    Collects all planned filesystem operations as bash commands and
+    writes them to an executable .sh file at the end. This lets the
+    changes be reviewed at leisure before running them, and adjusted if
+    needed.
     """
 
     def __init__(self, path: Optional[Path]) -> None:
@@ -648,10 +649,10 @@ class ShellScriptWriter:
             self.lines.extend([
                 "#!/usr/bin/env bash",
                 "#",
-                "# Automatisch erzeugt von movie_renamer.py",
-                f"# Erstellt am: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+                "# Automatically generated by movie_renamer.py",
+                f"# Created on: {time.strftime('%Y-%m-%d %H:%M:%S')}",
                 "#",
-                "# Vor dem Ausfuehren pruefen! Ausfuehren mit: bash dieses_skript.sh",
+                "# Review before running! Run with: bash this_script.sh",
                 "",
                 "set -euo pipefail",
                 "",
@@ -663,7 +664,7 @@ class ShellScriptWriter:
 
     @staticmethod
     def q(value: Path | str) -> str:
-        """Shell-sicheres Quoting eines Pfades/Strings."""
+        """Shell-safe quoting of a path/string."""
         return shlex.quote(str(value))
 
     def comment(self, text: str) -> None:
@@ -692,14 +693,14 @@ class ShellScriptWriter:
         try:
             self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
             self.path.chmod(0o755)
-            print(f"\nBash-Skript geschrieben: {self.path}")
-            print(f"Prüfen und ausführen mit:  bash {self.path}")
+            print(f"\nBash script written: {self.path}")
+            print(f"Review and run with:  bash {self.path}")
         except OSError as exc:
-            print(f"\n[FEHLER] Konnte Bash-Skript nicht schreiben: {exc}")
+            print(f"\n[ERROR] Could not write bash script: {exc}")
 
 
 # ---------------------------------------------------------------------------
-# Hilfsfunktionen: Namen bereinigen
+# Helper functions: cleaning up names
 # ---------------------------------------------------------------------------
 
 YEAR_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
@@ -707,23 +708,24 @@ YEAR_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
 
 def find_release_year(dirname: str) -> tuple[Optional[str], Optional[int]]:
     """
-    Ermittelt das Erscheinungsjahr und die Position, ab der der Rest des
-    Ordnernamens abgeschnitten werden kann.
+    Determines the release year and the position from which the rest of
+    the folder name can be cut off.
 
-    Wichtig: Manche Filme heißen SELBST wie eine Jahreszahl ('1917', '1984',
-    '2001: Odyssee im Weltraum'). Eine Zahl ganz am Anfang des Ordnernamens
-    ist deshalb Teil des Titels und darf nicht als Erscheinungsjahr gelten -
-    sonst bliebe als Suchbegriff nichts übrig.
+    Important: some movies are THEMSELVES named after a year ('1917',
+    '1984', '2001: A Space Odyssey'). A number right at the start of the
+    folder name is therefore part of the title and must not be treated
+    as the release year - otherwise nothing would be left as a search
+    term.
 
-    Regeln:
-      - Zahlen an Position 0 werden als Titelbestandteil behandelt.
-      - Von den übrigen Kandidaten gewinnt der LETZTE (Release-Namen haben
-        das Jahr typischerweise direkt hinter dem Titel, aber Titel wie
-        'Blade Runner 2049 (2017)' hätten sonst das falsche Jahr).
-      - Gibt es nur einen Treffer und der steht am Anfang, wird kein Jahr
-        erkannt und nichts abgeschnitten.
+    Rules:
+      - Numbers at position 0 are treated as part of the title.
+      - Of the remaining candidates, the LAST one wins (release names
+        typically have the year right after the title, but titles like
+        'Blade Runner 2049 (2017)' would otherwise get the wrong year).
+      - If there's only one match and it's at the start, no year is
+        detected and nothing is cut off.
 
-    Rückgabe: (jahr, schnittposition) - beide None, wenn kein Jahr erkannt.
+    Returns: (year, cut position) - both None if no year was detected.
     """
     matches = list(YEAR_PATTERN.finditer(dirname))
     if not matches:
@@ -731,7 +733,7 @@ def find_release_year(dirname: str) -> tuple[Optional[str], Optional[int]]:
 
     usable = [mt for mt in matches if mt.start() > 0]
     if not usable:
-        # Einzige Jahreszahl steht am Anfang -> gehört zum Titel
+        # The only year number is at the start -> belongs to the title
         return None, None
 
     chosen = usable[-1]
@@ -739,17 +741,17 @@ def find_release_year(dirname: str) -> tuple[Optional[str], Optional[int]]:
 
 
 def extract_year(name: str) -> Optional[str]:
-    """Sucht das Erscheinungsjahr im Namen (siehe find_release_year)."""
+    """Looks for the release year in the name (see find_release_year)."""
     year, _pos = find_release_year(name)
     return year
 
 
 def clean_query(dirname: str) -> tuple[str, Optional[str]]:
     """
-    Wandelt einen typischen Release-Ordnernamen in eine saubere Such-Query
-    um und liefert zusätzlich das erkannte Jahr (falls vorhanden).
+    Turns a typical release folder name into a clean search query and
+    also returns the detected year (if any).
 
-    Beispiele:
+    Examples:
         'The.Matrix.1999.German.1080p.BluRay.x264-GROUP'
         -> ('The Matrix', '1999')
         '1917.2019.German.1080p.BluRay'
@@ -761,26 +763,27 @@ def clean_query(dirname: str) -> tuple[str, Optional[str]]:
     """
     year, cut_pos = find_release_year(dirname)
 
-    # Alles ab dem Jahr abschneiden (dahinter beginnt meist der Release-Tag-Wust)
+    # Cut off everything from the year onward (that's usually where the
+    # release-tag clutter begins)
     name = dirname[:cut_pos] if cut_pos is not None else dirname
 
-    # Punkte/Unterstriche zwischen Wörtern durch Leerzeichen ersetzen
+    # Replace dots/underscores between words with spaces
     name = re.sub(r"[._]+", " ", name)
 
-    # Bekannte Release-/Qualitäts-Tags entfernen
+    # Remove known release/quality tags
     name = NOISE_PATTERN.sub(" ", name)
 
-    # Inhalte in eckigen/runden Klammern entfernen (z.B. vorhandene [imdbid-...])
+    # Remove content in square/round brackets (e.g. an existing [imdbid-...])
     name = re.sub(r"[\[\(].*?[\]\)]", " ", name)
 
-    # Mehrfache Leerzeichen zusammenfassen und trimmen. Dabei auch
-    # verwaiste Klammern entfernen, die entstehen, wenn mitten in einer
-    # Klammer abgeschnitten wurde (z.B. '1917 (2019)' -> '1917 (').
+    # Collapse repeated whitespace and trim. This also removes orphaned
+    # brackets that result from cutting off mid-bracket (e.g.
+    # '1917 (2019)' -> '1917 (').
     name = re.sub(r"\s+", " ", name).strip(" -_([{")
 
-    # Sicherheitsnetz: Sollte durch das Bereinigen nichts übrig bleiben,
-    # lieber den (nur grob aufbereiteten) Originalnamen als Query nutzen,
-    # als mit einer leeren Suchanfrage garantiert nichts zu finden.
+    # Safety net: if cleaning leaves nothing, prefer the (only roughly
+    # cleaned up) original name as the query rather than guaranteeing no
+    # results with an empty search query.
     if not name:
         name = re.sub(r"[._]+", " ", dirname)
         name = re.sub(r"\s+", " ", name).strip(" -_")
@@ -789,7 +792,7 @@ def clean_query(dirname: str) -> tuple[str, Optional[str]]:
 
 
 def sanitize_filename(name: str) -> str:
-    """Entfernt/ersetzt Zeichen, die laut Jellyfin-Doku Probleme verursachen."""
+    """Removes/replaces characters that cause problems per the Jellyfin docs."""
     for ch in FORBIDDEN_CHARS:
         name = name.replace(ch, "")
     name = unicodedata.normalize("NFC", name)
@@ -803,9 +806,9 @@ def remove_kodi_leftover_dirs(
     undo: Optional["UndoLog"] = None,
 ) -> list[Path]:
     """
-    Entfernt alte Kodi/XBMC-Restordner (siehe KODI_LEFTOVER_DIR_NAMES) direkt
-    innerhalb eines Filmordners. Liefert die Liste der (geplanten/entfernten)
-    Ordner zurück. Im Dry-Run-Modus wird nichts gelöscht, nur angezeigt.
+    Removes old Kodi/XBMC leftover folders (see KODI_LEFTOVER_DIR_NAMES)
+    directly inside a movie folder. Returns the list of (planned/removed)
+    folders. In dry-run mode nothing is deleted, only shown.
     """
     removed: list[Path] = []
     if not movie_dir.is_dir():
@@ -814,36 +817,36 @@ def remove_kodi_leftover_dirs(
     for entry in sorted(movie_dir.iterdir()):
         if entry.is_dir() and entry.name.lower() in KODI_LEFTOVER_DIR_NAMES:
             removed.append(entry)
-            print(f"    Kodi-Restordner gefunden: '{entry.name}/'"
-                  + ("" if apply else "  [DRY-RUN, wird nicht gelöscht]"))
+            print(f"    Kodi leftover folder found: '{entry.name}/'"
+                  + ("" if apply else "  [DRY-RUN, will not be deleted]"))
             if script is not None and script.enabled:
-                script.comment(f"Kodi-Restordner entfernen: {entry.name}/")
+                script.comment(f"Remove Kodi leftover folder: {entry.name}/")
                 script.rm_dir(entry)
             if apply:
                 try:
                     shutil.rmtree(entry)
-                    print(f"      -> gelöscht: '{entry.name}/'")
+                    print(f"      -> deleted: '{entry.name}/'")
                     if undo is not None:
                         undo.record_deleted_dir(entry)
                 except OSError as exc:
-                    print(f"      [FEHLER] Konnte '{entry.name}/' nicht löschen: {exc}")
+                    print(f"      [ERROR] Could not delete '{entry.name}/': {exc}")
 
     return removed
 
 
 def parse_subtitle_suffix(filename_stem: str) -> str:
     """
-    Ermittelt aus einem Untertitel-Dateinamen die Jellyfin-Suffixe für
-    Sprache und Flags, z.B.:
-        'Film.German.forced'  -> '.de.forced'
-        '2_German'            -> '.de'
-        'English SDH'         -> '.en.sdh'
-        'irgendwas'           -> ''  (keine Erkennung)
+    Determines the Jellyfin suffixes for language and flags from a
+    subtitle filename, e.g.:
+        'Movie.German.forced'  -> '.de.forced'
+        '2_German'             -> '.de'
+        'English SDH'          -> '.en.sdh'
+        'something'            -> ''  (nothing detected)
 
-    Die Reihenfolge ist immer '.<sprache>' gefolgt von den erkannten Flags,
-    damit Jellyfin die Tracks korrekt zuordnet.
+    The order is always '.<language>' followed by the detected flags, so
+    Jellyfin assigns the tracks correctly.
     """
-    # Dateinamen in einzelne Tokens zerlegen (Punkt, Unterstrich, Bindestrich, Leerzeichen)
+    # Split the filename into individual tokens (dot, underscore, hyphen, space)
     tokens = [t for t in re.split(r"[._\-\s]+", filename_stem.lower()) if t]
 
     language: Optional[str] = None
@@ -869,18 +872,18 @@ def plan_sub_folder_moves(
     movie_dir: Path, new_dirname: str, reserved_names: Optional[set[str]] = None
 ) -> list[tuple[Path, Path, Path]]:
     """
-    Sucht Unterordner wie 'sub'/'subs'/'subtitles' im Filmordner und plant,
-    deren Inhalt in den Hauptordner des Films zu verschieben - dabei erhalten
-    die Dateien den Namen des Films plus (falls erkennbar) einen Sprach- und
-    Flag-Suffix, wie von Jellyfin für externe Untertitel erwartet:
+    Looks for subfolders like 'sub'/'subs'/'subtitles' in the movie
+    folder and plans to move their content into the movie's main folder
+    - the files get the movie's name plus (if detectable) a language and
+    flag suffix, as expected by Jellyfin for external subtitles:
 
-        sub/German.srt  ->  Film (2019) [imdbid-tt123].de.srt
-        sub/2_Eng.srt   ->  Film (2019) [imdbid-tt123].en.srt
+        sub/German.srt  ->  Movie (2019) [imdbid-tt123].de.srt
+        sub/2_Eng.srt   ->  Movie (2019) [imdbid-tt123].en.srt
 
-    'reserved_names' enthält Zielnamen, die bereits von anderen geplanten
-    Umbenennungen belegt sind, damit es keine Kollisionen gibt.
+    'reserved_names' contains target names already taken by other
+    planned renames, so there are no collisions.
 
-    Rückgabe: Liste von (Quelldatei, Zieldatei, Quell-Unterordner).
+    Returns: a list of (source file, target file, source subfolder).
     """
     moves: list[tuple[Path, Path, Path]] = []
     if not movie_dir.is_dir():
@@ -895,7 +898,7 @@ def plan_sub_folder_moves(
         if not sub_dir.is_dir() or sub_dir.name.lower() not in SUBTITLE_DIR_NAMES:
             continue
 
-        # Auch verschachtelte Dateien im sub-Ordner berücksichtigen
+        # Also consider nested files in the sub folder
         for entry in sorted(sub_dir.rglob("*")):
             if not entry.is_file():
                 continue
@@ -907,7 +910,7 @@ def plan_sub_folder_moves(
 
             new_name = f"{base}{lang_flags}{suffix}"
 
-            # Namenskollisionen vermeiden (z.B. mehrere Untertitel derselben Sprache)
+            # Avoid name collisions (e.g. multiple subtitles for the same language)
             counter = 2
             while new_name.lower() in used_names:
                 new_name = f"{base}{lang_flags}.{counter}{suffix}"
@@ -920,7 +923,7 @@ def plan_sub_folder_moves(
 
 
 # ---------------------------------------------------------------------------
-# IMDB-Suche (inoffizielle Suggestion-API von IMDB, gleiche wie Autovervollständigung)
+# IMDB search (unofficial IMDB suggestion API, same as autocomplete)
 # ---------------------------------------------------------------------------
 
 SESSION = requests.Session()
@@ -936,7 +939,7 @@ SESSION.headers.update(
 
 
 def imdb_search(query: str, timeout: float = 10.0) -> list[ImdbCandidate]:
-    """Fragt die IMDB-Suggestion-API ab und liefert eine Liste von Kandidaten."""
+    """Queries the IMDB suggestion API and returns a list of candidates."""
     if not query:
         return []
 
@@ -950,13 +953,13 @@ def imdb_search(query: str, timeout: float = 10.0) -> list[ImdbCandidate]:
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] IMDB-Suche fehlgeschlagen für '{query}': {exc}")
+        print(f"  [WARN] IMDB search failed for '{query}': {exc}")
         return []
 
     candidates: list[ImdbCandidate] = []
     for entry in data.get("d", []):
         imdb_id = entry.get("id", "")
-        # Nur echte Titel-IDs (tt...), keine Personen (nm...) o.ä.
+        # Only real title IDs (tt...), not people (nm...) etc.
         if not imdb_id.startswith("tt"):
             continue
         candidates.append(
@@ -964,7 +967,7 @@ def imdb_search(query: str, timeout: float = 10.0) -> list[ImdbCandidate]:
                 imdb_id=imdb_id,
                 title=entry.get("l", "?"),
                 year=str(entry.get("y")) if entry.get("y") else None,
-                kind=entry.get("q", "unbekannt"),
+                kind=entry.get("q", "unknown"),
                 source="imdb",
             )
         )
@@ -974,7 +977,7 @@ def imdb_search(query: str, timeout: float = 10.0) -> list[ImdbCandidate]:
 def omdb_search(
     query: str, api_key: str, year: Optional[str] = None, timeout: float = 10.0
 ) -> list[ImdbCandidate]:
-    """Titelsuche über die offizielle OMDb API (https://www.omdbapi.com)."""
+    """Title search via the official OMDb API (https://www.omdbapi.com)."""
     if not query:
         return []
 
@@ -987,11 +990,11 @@ def omdb_search(
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] OMDb-Suche fehlgeschlagen für '{query}': {exc}")
+        print(f"  [WARN] OMDb search failed for '{query}': {exc}")
         return []
 
     if data.get("Response") != "True":
-        # "Movie not found" o.ä. ist kein Fehler, sondern einfach kein Treffer.
+        # "Movie not found" etc. isn't an error, just no match.
         return []
 
     candidates: list[ImdbCandidate] = []
@@ -1021,15 +1024,15 @@ def tmdb_search(
     language: str = DEFAULT_LANGUAGE,
 ) -> list[ImdbCandidate]:
     """
-    Titelsuche über die TMDB API (https://www.themoviedb.org). Da mit dem
-    gewünschten Sprachcode (siehe 'language', Standard/config.json: 'de-DE')
-    abgefragt wird, liefert TMDB - sofern vorhanden - bereits den
-    Anzeigetitel in dieser Sprache direkt mit, ohne dass zusätzlich die
-    IMDB-Seite gescraped werden muss.
+    Title search via the TMDB API (https://www.themoviedb.org). Since
+    the query is made with the desired language code (see 'language',
+    default/config.json: 'de-DE'), TMDB - if available - already
+    delivers the display title in that language directly, without
+    needing to additionally scrape the IMDB page.
 
-    Die zurückgegebenen Kandidaten haben zunächst KEINE imdb_id (leerer
-    String), sondern nur eine tmdb_id - die imdb_id wird erst nach Auswahl
-    per tmdb_resolve_imdb_id() nachgeladen, um API-Anfragen zu sparen.
+    The returned candidates initially have NO imdb_id (empty string),
+    only a tmdb_id - the imdb_id is only loaded after selection via
+    tmdb_resolve_imdb_id(), to save API calls.
     """
     if not query:
         return []
@@ -1045,7 +1048,7 @@ def tmdb_search(
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] TMDB-Suche fehlgeschlagen für '{query}': {exc}")
+        print(f"  [WARN] TMDB search failed for '{query}': {exc}")
         return []
 
     candidates: list[ImdbCandidate] = []
@@ -1056,7 +1059,7 @@ def tmdb_search(
         release_date = entry.get("release_date", "") or ""
         candidates.append(
             ImdbCandidate(
-                imdb_id="",  # wird erst bei Auswahl aufgelöst
+                imdb_id="",  # only resolved on selection
                 title=title,
                 year=release_date[:4] if release_date[:4].isdigit() else None,
                 kind="movie",
@@ -1068,7 +1071,7 @@ def tmdb_search(
 
 
 def tmdb_resolve_imdb_id(tmdb_id: str, api_key: str, timeout: float = 10.0) -> Optional[str]:
-    """Löst eine TMDB-Film-ID in die zugehörige IMDb-ID auf (external_ids)."""
+    """Resolves a TMDB movie ID to the corresponding IMDb ID (external_ids)."""
     try:
         resp = SESSION.get(
             f"https://api.themoviedb.org/3/movie/{tmdb_id}/external_ids",
@@ -1078,7 +1081,7 @@ def tmdb_resolve_imdb_id(tmdb_id: str, api_key: str, timeout: float = 10.0) -> O
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] Konnte IMDb-ID für TMDB-ID {tmdb_id} nicht auflösen: {exc}")
+        print(f"  [WARN] Could not resolve IMDb ID for TMDB ID {tmdb_id}: {exc}")
         return None
 
     imdb_id = data.get("imdb_id")
@@ -1092,9 +1095,9 @@ def tmdb_lookup_by_imdb_id(
     language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """
-    Sucht einen Film direkt über eine bekannte IMDb-ID via TMDBs 'find'-
-    Endpoint. Nützlich bei der manuellen ID-Eingabe als robuste Alternative
-    zum Scrapen der IMDB-Seite.
+    Looks up a movie directly via a known IMDb ID using TMDB's 'find'
+    endpoint. Useful for manual ID entry as a robust alternative to
+    scraping the IMDB page.
     """
     try:
         resp = SESSION.get(
@@ -1105,7 +1108,7 @@ def tmdb_lookup_by_imdb_id(
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] TMDB-Lookup für {imdb_id} fehlgeschlagen: {exc}")
+        print(f"  [WARN] TMDB lookup for {imdb_id} failed: {exc}")
         return None
 
     results = data.get("movie_results", [])
@@ -1133,18 +1136,18 @@ def gather_candidates(
     language: str = DEFAULT_LANGUAGE,
 ) -> list[ImdbCandidate]:
     """
-    Sucht nacheinander bei mehreren Quellen und nimmt die erste, die
-    Ergebnisse liefert - Reihenfolge: OMDb -> TMDB -> IMDB-Suggestion-API.
+    Queries multiple sources one after another and uses the first one
+    that returns results - order: OMDb -> TMDB -> IMDB suggestion API.
 
-    Jede Quelle wird zuerst mit Jahresfilter befragt; bleibt das ergebnislos,
-    wird ohne Jahr erneut gesucht. Das hilft bei falsch erkannten Jahren
-    (z.B. 'Blade Runner 2049') und bei Filmen, deren Jahresangabe in der
-    Datenbank vom Release-Namen abweicht.
+    Each source is first queried with a year filter; if that yields
+    nothing, it's searched again without a year. This helps with
+    incorrectly detected years (e.g. 'Blade Runner 2049') and movies
+    whose year in the database differs from the release name.
     """
     if not query:
         return []
 
-    # (Beschriftung, Suchfunktion, Key, zusätzliche Keyword-Argumente)
+    # (label, search function, key, extra keyword arguments)
     sources: list[tuple[str, object, Optional[str], dict]] = [
         ("OMDb", omdb_search, omdb_key, {}),
         ("TMDB", tmdb_search, tmdb_key, {"language": language}),
@@ -1156,25 +1159,25 @@ def gather_candidates(
         for use_year in ([year, None] if year else [None]):
             results = search_fn(query, key, use_year, **extra_kwargs)  # type: ignore[operator]
             if results:
-                hint = "" if use_year else " ohne Jahresfilter"
-                print(f"  ({len(results)} Treffer über {label}{hint})")
+                hint = "" if use_year else " without year filter"
+                print(f"  ({len(results)} matches via {label}{hint})")
                 return results
 
     results = imdb_search(query)
     if results:
-        print(f"  ({len(results)} Treffer über IMDB-Suche)")
+        print(f"  ({len(results)} matches via IMDB search)")
     return results
 
 
 def get_german_title(imdb_id: str, timeout: float = 10.0) -> Optional[str]:
     """
-    Ruft die IMDB-Titelseite mit deutschem Accept-Language-Header ab und
-    versucht, den (deutschen) Anzeigetitel aus den eingebetteten JSON-LD-
-    Metadaten zu extrahieren. IMDB liefert dabei - sofern eine deutsche AKA
-    existiert - meist den deutschen Verleihtitel statt des Originaltitels.
+    Fetches the IMDB title page with a German Accept-Language header and
+    tries to extract the (German) display title from the embedded
+    JSON-LD metadata. IMDB usually returns the German release title
+    instead of the original title, provided a German AKA exists.
 
-    Gibt None zurück, wenn kein (abweichender) deutscher Titel ermittelt
-    werden konnte, sodass der Aufrufer auf den Originaltitel zurückfallen kann.
+    Returns None if no (differing) German title could be determined, so
+    the caller can fall back to the original title.
     """
     url = f"https://www.imdb.com/title/{imdb_id}/"
     headers = {
@@ -1184,7 +1187,7 @@ def get_german_title(imdb_id: str, timeout: float = 10.0) -> Optional[str]:
         resp = SESSION.get(url, headers=headers, timeout=timeout)
         resp.raise_for_status()
     except requests.RequestException as exc:
-        print(f"    [WARN] Konnte deutschen Titel für {imdb_id} nicht laden: {exc}")
+        print(f"    [WARN] Could not load German title for {imdb_id}: {exc}")
         return None
 
     match = re.search(
@@ -1212,35 +1215,35 @@ def fetch_imdb_by_id(
     language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """
-    Lädt Titel/Jahr zu einer manuell eingegebenen IMDb-ID.
+    Loads title/year for a manually entered IMDb ID.
 
-    Reihenfolge (erste erfolgreiche Quelle gewinnt):
-      1) OMDb API, falls --omdb-key übergeben wurde.
-      2) TMDB API ('find'-Endpoint), falls --tmdb-key übergeben wurde -
-         liefert bei vorhandener Übersetzung direkt den deutschen Titel.
-      3) Fallback: IMDB-Titelseite wird abgerufen und versucht, Titel/Jahr
-         aus den eingebetteten JSON-LD-Metadaten zu lesen. Schlägt auch das
-         fehl, wird notdürftig der <title>-Tag der Seite ausgewertet.
+    Order (first successful source wins):
+      1) OMDb API, if --omdb-key was passed.
+      2) TMDB API ('find' endpoint), if --tmdb-key was passed - returns
+         the German title directly if a translation exists.
+      3) Fallback: the IMDB title page is fetched and title/year are
+         extracted from the embedded JSON-LD metadata. If that also
+         fails, the page's <title> tag is used as a last resort.
 
-    Beide APIs sind deutlich zuverlässiger als das Parsen der IMDB-HTML-
-    Seite, da IMDB automatisierte Anfragen zunehmend blockt.
+    Both APIs are significantly more reliable than parsing the IMDB HTML
+    page, since IMDB increasingly blocks automated requests.
     """
     imdb_id = imdb_id.strip().lower()
     if not re.fullmatch(r"tt\d{6,}", imdb_id):
-        print(f"  [WARN] '{imdb_id}' ist keine gültige IMDb-ID (Format: tt1234567).")
+        print(f"  [WARN] '{imdb_id}' is not a valid IMDb ID (format: tt1234567).")
         return None
 
     if omdb_key:
         candidate = omdb_lookup_by_id(imdb_id, omdb_key, timeout=timeout)
         if candidate is not None:
             return candidate
-        print("  [WARN] OMDb-Lookup ohne Ergebnis, versuche nächste Quelle ...")
+        print("  [WARN] OMDb lookup returned no result, trying next source ...")
 
     if tmdb_key:
         candidate = tmdb_lookup_by_imdb_id(imdb_id, tmdb_key, timeout=timeout, language=language)
         if candidate is not None:
             return candidate
-        print("  [WARN] TMDB-Lookup ohne Ergebnis, versuche IMDB-Seite als Fallback ...")
+        print("  [WARN] TMDB lookup returned no result, trying the IMDB page as a fallback ...")
 
     url = f"https://www.imdb.com/title/{imdb_id}/"
     headers = {
@@ -1252,13 +1255,13 @@ def fetch_imdb_by_id(
         resp = SESSION.get(url, headers=headers, timeout=timeout)
         resp.raise_for_status()
     except requests.RequestException as exc:
-        print(f"  [WARN] Konnte Titel-Infos zu {imdb_id} nicht laden: {exc}")
+        print(f"  [WARN] Could not load title info for {imdb_id}: {exc}")
         return None
 
     html = resp.text
 
-    # JSON-LD suchen; das <script>-Tag kann weitere Attribute enthalten
-    # (z.B. nonce="..."), daher tolerantes Regex statt exaktem Match.
+    # Look for JSON-LD; the <script> tag can carry extra attributes
+    # (e.g. nonce="..."), hence a lenient regex instead of an exact match.
     match = re.search(
         r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>',
         html,
@@ -1271,14 +1274,14 @@ def fetch_imdb_by_id(
             if title:
                 date_published = data.get("datePublished", "") or ""
                 year = date_published[:4] if date_published[:4].isdigit() else None
-                kind = data.get("@type", "unbekannt")
+                kind = data.get("@type", "unknown")
                 return ImdbCandidate(
                     imdb_id=imdb_id, title=title.strip(), year=year, kind=str(kind)
                 )
         except json.JSONDecodeError:
             pass
 
-    # Fallback: <title>Filmtitel (Jahr) - IMDb</title>
+    # Fallback: <title>Movie Title (Year) - IMDb</title>
     title_match = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
     if title_match:
         raw_title = title_match.group(1).strip()
@@ -1287,15 +1290,15 @@ def fetch_imdb_by_id(
         year = year_match.group(1) if year_match else None
         clean_title = re.sub(r"\s*\(\d{4}\)\s*$", "", raw_title).strip()
         if clean_title and clean_title.lower() not in ("imdb", "just a moment..."):
-            return ImdbCandidate(imdb_id=imdb_id, title=clean_title, year=year, kind="unbekannt")
+            return ImdbCandidate(imdb_id=imdb_id, title=clean_title, year=year, kind="unknown")
 
     snippet = re.sub(r"\s+", " ", html)[:200]
-    print(f"  [WARN] Konnte keine Metadaten für {imdb_id} auf der Seite finden.")
-    print(f"         (HTTP {resp.status_code}, Seitenanfang: '{snippet}...')")
+    print(f"  [WARN] Could not find metadata for {imdb_id} on the page.")
+    print(f"         (HTTP {resp.status_code}, page start: '{snippet}...')")
     print(
-        "         Tipp: IMDB blockt zunehmend automatisierte Anfragen. "
-        "Mit '--omdb-key DEIN_KEY' (kostenlos auf https://www.omdbapi.com/apikey.aspx) "
-        "wird stattdessen die offizielle OMDb API genutzt."
+        "         Tip: IMDB increasingly blocks automated requests. "
+        "Pass '--omdb-key YOUR_KEY' (free at https://www.omdbapi.com/apikey.aspx) "
+        "to use the official OMDb API instead."
     )
     return None
 
@@ -1303,7 +1306,7 @@ def fetch_imdb_by_id(
 def omdb_lookup_by_id(
     imdb_id: str, api_key: str, timeout: float = 10.0
 ) -> Optional[ImdbCandidate]:
-    """Fragt Titel/Jahr zu einer IMDb-ID über die offizielle OMDb API ab."""
+    """Looks up title/year for an IMDb ID via the official OMDb API."""
     try:
         resp = SESSION.get(
             "https://www.omdbapi.com/",
@@ -1313,11 +1316,11 @@ def omdb_lookup_by_id(
         resp.raise_for_status()
         data = resp.json()
     except (requests.RequestException, ValueError) as exc:
-        print(f"  [WARN] OMDb-Anfrage für {imdb_id} fehlgeschlagen: {exc}")
+        print(f"  [WARN] OMDb request for {imdb_id} failed: {exc}")
         return None
 
     if data.get("Response") != "True":
-        print(f"  [WARN] OMDb: {data.get('Error', 'Unbekannter Fehler')} (ID: {imdb_id})")
+        print(f"  [WARN] OMDb: {data.get('Error', 'Unknown error')} (ID: {imdb_id})")
         return None
 
     title = data.get("Title")
@@ -1326,7 +1329,7 @@ def omdb_lookup_by_id(
     year_raw = data.get("Year", "")
     year_match = re.search(r"\d{4}", year_raw)
     year = year_match.group(0) if year_match else None
-    kind = data.get("Type", "unbekannt")
+    kind = data.get("Type", "unknown")
 
     return ImdbCandidate(imdb_id=imdb_id, title=title, year=year, kind=kind, source="omdb")
 
@@ -1336,43 +1339,43 @@ def ask_manual_imdb_id(
     tmdb_key: Optional[str] = None,
     language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
-    """Fragt interaktiv nach einer manuell einzugebenden IMDb-ID und lädt deren Daten."""
+    """Interactively asks for a manually entered IMDb ID and loads its data."""
     while True:
         raw = input(
-            "  Keine automatischen Treffer. Bitte IMDb-ID eingeben "
-            "(z.B. tt1234567, leer = überspringen): "
+            "  No automatic matches. Please enter an IMDb ID "
+            "(e.g. tt1234567, empty = skip): "
         ).strip()
         if not raw:
             return None
         candidate = fetch_imdb_by_id(raw, omdb_key=omdb_key, tmdb_key=tmdb_key, language=language)
         if candidate is not None:
             year_str = candidate.year or "????"
-            print(f"  -> Gefunden: {candidate.title} ({year_str}) - {candidate.imdb_id}")
-            print(f"     Neuer Name wäre: '{preview_canonical_name(candidate)}'")
-            confirm = input("  Übernehmen? [J/n]: ").strip().lower()
-            if confirm in ("", "j", "ja", "y", "yes"):
+            print(f"  -> Found: {candidate.title} ({year_str}) - {candidate.imdb_id}")
+            print(f"     New name would be: '{preview_canonical_name(candidate)}'")
+            confirm = input("  Use it? [Y/n]: ").strip().lower()
+            if confirm in ("", "y", "yes", "j", "ja"):
                 return candidate
-            # bei Ablehnung erneut nach einer ID fragen
-        # bei Fehler ebenfalls erneut nach einer ID fragen (oder abbrechen via leere Eingabe)
+            # ask for another ID again if declined
+        # also ask for another ID again on error (or abort via empty input)
 
 
 # ---------------------------------------------------------------------------
-# Interaktive Auswahl
+# Interactive selection
 # ---------------------------------------------------------------------------
 
 def input_with_timeout(prompt: str, timeout: float, default: str) -> str:
     """
-    Wie input(), zeigt dabei aber einen ablaufenden Countdown an ('prompt'
-    plus verbleibende Sekunden) und bricht nach 'timeout' Sekunden ohne
-    Eingabe ab - dann wird 'default' zurückgegeben.
+    Like input(), but shows a running countdown ('prompt' plus remaining
+    seconds) and aborts after 'timeout' seconds without input - 'default'
+    is then returned.
 
-    'timeout' <= 0 schaltet den Countdown ab (unbegrenztes Warten wie bei
-    normalem input()). Ist stdin keine echte Konsole (z.B. Pipe/Umleitung
-    bei automatisierten Läufen), macht ein Zeitlimit ebenfalls keinen Sinn
-    und wird ignoriert.
+    'timeout' <= 0 disables the countdown (waits indefinitely, like a
+    regular input()). If stdin isn't a real console (e.g. pipe/redirect
+    during automated runs), a time limit likewise makes no sense and is
+    ignored.
 
-    Funktioniert plattformunabhängig: unter Windows über msvcrt, sonst über
-    select() auf sys.stdin.
+    Works cross-platform: via msvcrt on Windows, otherwise via select()
+    on sys.stdin.
     """
     if timeout <= 0 or not sys.stdin.isatty():
         print(f"{prompt}: ", end="", flush=True)
@@ -1385,7 +1388,7 @@ def input_with_timeout(prompt: str, timeout: float, default: str) -> str:
     answer = reader(prompt, timeout)
 
     if answer is None:
-        print(f"\r  [TIMEOUT] Keine Eingabe innerhalb von {timeout:.0f}s - verwende '{default}'.{' ' * 20}")
+        print(f"\r  [TIMEOUT] No input within {timeout:.0f}s - using '{default}'.{' ' * 20}")
         return default
     return answer
 
@@ -1398,7 +1401,7 @@ def _read_line_timeout_posix(prompt: str, timeout: float) -> Optional[str]:
         if remaining <= 0:
             return None
         secs_left = max(1, round(remaining))
-        print(f"\r{prompt} (automatisch in {secs_left:>2}s): ", end="", flush=True)
+        print(f"\r{prompt} (auto in {secs_left:>2}s): ", end="", flush=True)
         ready, _, _ = select.select([sys.stdin], [], [], min(1.0, remaining))
         if ready:
             print()
@@ -1417,7 +1420,7 @@ def _read_line_timeout_windows(prompt: str, timeout: float) -> Optional[str]:
             return None
         secs_left = max(1, round(remaining))
         if secs_left != last_drawn_secs:
-            print(f"\r{prompt} (automatisch in {secs_left:>2}s): {buffer}", end="", flush=True)
+            print(f"\r{prompt} (auto in {secs_left:>2}s): {buffer}", end="", flush=True)
             last_drawn_secs = secs_left
         if msvcrt.kbhit():
             ch = msvcrt.getwche()
@@ -1441,29 +1444,29 @@ def choose_candidate(
     language: str = DEFAULT_LANGUAGE,
     selection_timeout: float = DEFAULT_SELECTION_TIMEOUT,
 ) -> Optional[ImdbCandidate]:
-    """Lässt den Nutzer (oder automatisch bei --yes) einen Treffer auswählen."""
+    """Lets the user (or automatically with --yes) pick a match."""
     if not candidates:
-        print(f"  [WARN] Keine Treffer für '{dirname}' (OMDb/TMDB/IMDB).")
+        print(f"  [WARN] No matches for '{dirname}' (OMDb/TMDB/IMDB).")
         if auto_yes:
-            # Im automatischen Modus keine interaktive Rückfrage.
+            # No interactive prompt in automatic mode.
             return None
         return ask_manual_imdb_id(omdb_key=omdb_key, tmdb_key=tmdb_key, language=language)
 
     if auto_yes:
         return candidates[0]
 
-    print(f"\n  Ordner: {dirname}")
+    print(f"\n  Folder: {dirname}")
     for idx, cand in enumerate(candidates[:8], start=1):
         year_str = cand.year or "????"
         print(f"    [{idx}] {cand.title} ({year_str}) - {cand.kind} - [{cand.source}]")
-        # Vorschau: so würde der Ordner-/Dateiname aussehen
+        # Preview: this is what the folder/file name would look like
         print(f"         -> '{preview_canonical_name(cand)}'")
-    print("    [0] überspringen / manuell suchen")
-    print("    [m] IMDb-ID manuell eingeben")
+    print("    [0] skip / search manually")
+    print("    [m] enter IMDb ID manually")
 
     while True:
         choice = input_with_timeout(
-            "  Auswahl (Enter = 1)", timeout=selection_timeout, default="1"
+            "  Choice (Enter = 1)", timeout=selection_timeout, default="1"
         ).strip()
         if choice == "":
             choice = "1"
@@ -1475,7 +1478,7 @@ def choose_candidate(
                 return manual_candidate
             continue
         if choice == "0":
-            manual = input("  Alternative Suchanfrage (leer = überspringen): ").strip()
+            manual = input("  Alternative search query (empty = skip): ").strip()
             if not manual:
                 return None
             new_candidates = gather_candidates(manual, None, omdb_key, tmdb_key, language=language)
@@ -1486,11 +1489,11 @@ def choose_candidate(
             )
         if choice.isdigit() and 1 <= int(choice) <= len(candidates[:8]):
             return candidates[int(choice) - 1]
-        print("  Ungültige Eingabe.")
+        print("  Invalid input.")
 
 
 # ---------------------------------------------------------------------------
-# Umbenennungslogik
+# Renaming logic
 # ---------------------------------------------------------------------------
 
 def build_canonical_name(candidate: ImdbCandidate) -> str:
@@ -1500,10 +1503,11 @@ def build_canonical_name(candidate: ImdbCandidate) -> str:
     return f"{title} [imdbid-{candidate.imdb_id}]"
 
 
-# Erkennt einen Ordnernamen, der bereits exakt dem von build_canonical_name()
-# erzeugten Ziel-Schema entspricht ('Titel (Jahr) [imdbid-ttXXXXXXX]' bzw.
-# ohne Jahr). Bewusst streng (case-sensitive, exaktes Format) - nur Ordner,
-# die exakt so aussehen, wie das Skript sie selbst erzeugen würde.
+# Detects a folder name that already exactly matches the target scheme
+# produced by build_canonical_name() ('Title (Year) [imdbid-ttXXXXXXX]',
+# or without a year). Deliberately strict (case-sensitive, exact format)
+# - only folders that look exactly like what the script itself would
+# generate.
 CANONICAL_DIRNAME_PATTERN = re.compile(
     r"^(?P<title>.+?)(?: \((?P<year>\d{4})\))? \[imdbid-(?P<imdb_id>tt\d{6,})\]$"
 )
@@ -1511,17 +1515,17 @@ CANONICAL_DIRNAME_PATTERN = re.compile(
 
 def parse_canonical_dirname(dirname: str) -> Optional[ImdbCandidate]:
     """
-    Prüft, ob 'dirname' bereits exakt dem Ziel-Namensschema entspricht, und
-    liefert dafür - ganz ohne API-Anfrage - einen passenden ImdbCandidate.
+    Checks whether 'dirname' already exactly matches the target naming
+    scheme, and if so returns a matching ImdbCandidate - with no API
+    call at all.
 
-    Damit lassen sich Ordner, die schon korrekt benannt sind (z.B. aus einer
-    anderen Quelle importiert oder nach einem Reset des Fortschritts nicht
-    mehr im State vermerkt), erkennen und von einer erneuten Suche
-    ausnehmen. Eine erneute Suche wäre nicht nur unnötig, sondern auch
-    riskant: Liefert sie beim nächsten Lauf einen anderen Treffer als beim
-    letzten Mal (z.B. bei mehrdeutigen Titeln), könnte ein bereits
-    korrekter Ordner sonst fälschlich auf einen anderen Film umbenannt
-    werden.
+    This lets folders that are already correctly named (e.g. imported
+    from another source, or no longer recorded in the state after a
+    progress reset) be detected and excluded from a repeat search. A
+    repeat search wouldn't just be unnecessary but also risky: if it
+    returns a different match on the next run than it did last time
+    (e.g. for ambiguous titles), an already-correct folder could
+    otherwise be renamed to the wrong movie by mistake.
     """
     match = CANONICAL_DIRNAME_PATTERN.match(dirname)
     if not match:
@@ -1530,36 +1534,36 @@ def parse_canonical_dirname(dirname: str) -> Optional[ImdbCandidate]:
         imdb_id=match.group("imdb_id"),
         title=match.group("title"),
         year=match.group("year"),
-        kind="unbekannt",
-        source="lokal",
+        kind="unknown",
+        source="local",
     )
 
 
 def preview_canonical_name(candidate: ImdbCandidate) -> str:
     """
-    Erzeugt eine Vorschau des Ordner-/Dateinamens für einen Kandidaten.
-    Bei TMDB-Treffern ist die IMDb-ID zu diesem Zeitpunkt noch nicht
-    aufgelöst - dann wird ein Platzhalter angezeigt.
+    Produces a preview of the folder/file name for a candidate. For TMDB
+    matches, the IMDb ID isn't resolved yet at this point - a
+    placeholder is shown instead.
     """
     if candidate.imdb_id:
         return sanitize_filename(build_canonical_name(candidate))
 
     title = sanitize_filename(candidate.title)
     year_part = f" ({candidate.year})" if candidate.year else ""
-    return f"{title}{year_part} [imdbid-<wird aufgelöst>]"
+    return f"{title}{year_part} [imdbid-<to be resolved>]"
 
 
 def detect_edition(text: str) -> Optional[str]:
     """
-    Erkennt eine Schnittfassung/Edition ('Directors Cut', 'Extended Cut',
-    'Special Edition', ...) in einem Ordner- oder Dateinamen und liefert
-    das kanonische Label zurück, das Jellyfin als Versionsbezeichnung
-    angehängt bekommt. None, wenn nichts erkannt wurde.
+    Detects a cut/edition ('Directors Cut', 'Extended Cut', 'Special
+    Edition', ...) in a folder or file name and returns the canonical
+    label that Jellyfin appends as the version label. None if nothing
+    was detected.
 
-    Beispiele:
-        'Film.Directors.Cut.2019.German'  -> 'Directors Cut'
-        'Film (2019) EXTENDED'            -> 'Extended Cut'
-        'Film_Special_Edition'            -> 'Special Edition'
+    Examples:
+        'Movie.Directors.Cut.2019.German'  -> 'Directors Cut'
+        'Movie (2019) EXTENDED'            -> 'Extended Cut'
+        'Movie_Special_Edition'            -> 'Special Edition'
     """
     if not text:
         return None
@@ -1571,9 +1575,9 @@ def detect_edition(text: str) -> Optional[str]:
 
 def detect_resolution(text: str) -> Optional[str]:
     """
-    Erkennt ein Auflösungs-Tag ('1080p', '2160p', '4K', ...) und liefert es
-    normalisiert zurück. Jellyfin sortiert Versionslabels, die auf 'p'/'i'
-    enden, absteigend nach Auflösung.
+    Detects a resolution tag ('1080p', '2160p', '4K', ...) and returns
+    it normalized. Jellyfin sorts version labels ending in 'p'/'i' in
+    descending order of resolution.
     """
     if not text:
         return None
@@ -1588,18 +1592,18 @@ def build_version_label(
     file_stem: str, folder_name: str, include_resolution: bool
 ) -> Optional[str]:
     """
-    Baut das Versions-Label für eine Videodatei nach Jellyfin-Schema.
+    Builds the version label for a video file per the Jellyfin scheme.
 
-    Die Edition wird zuerst im Dateinamen gesucht (spezifischer), dann im
-    Ordnernamen - so bekommt eine Datei 'Film.Directors.Cut.mkv' in einem
-    Ordner ohne Zusatz trotzdem ihr Label, und umgekehrt erben alle Dateien
-    in einem Ordner 'Film Directors Cut (2019)' dessen Fassung.
+    The edition is looked for in the file name first (more specific),
+    then in the folder name - so a file 'Movie.Directors.Cut.mkv' in a
+    folder without a suffix still gets its label, and conversely all
+    files in a folder 'Movie Directors Cut (2019)' inherit its cut.
 
-    Die Auflösung wird nur angehängt, wenn sie zur Unterscheidung nötig ist
-    (mehrere Videodateien im Ordner) - sonst bläht sie den Namen unnötig auf.
+    The resolution is only appended if needed to disambiguate (multiple
+    video files in the folder) - otherwise it needlessly bloats the name.
 
-    Rückgabe: z.B. 'Directors Cut', '2160p', 'Directors Cut - 2160p'
-    oder None, wenn kein Label nötig/erkennbar ist.
+    Returns: e.g. 'Directors Cut', '2160p', 'Directors Cut - 2160p', or
+    None if no label is needed/detectable.
     """
     edition = detect_edition(file_stem) or detect_edition(folder_name)
 
@@ -1615,26 +1619,27 @@ def plan_file_renames(
     movie_dir: Path, old_dirname: str, new_dirname: str
 ) -> list[tuple[Path, Path]]:
     """
-    Erstellt eine Liste (alter Pfad -> neuer Pfad) für alle Dateien direkt
-    im Filmordner (nicht rekursiv in Extras-Unterordnern wie 'trailers/',
-    'behind the scenes/' etc. - diese behalten laut Jellyfin-Schema ihre
-    eigene Logik und werden unangetastet gelassen).
+    Builds a list (old path -> new path) for all files directly in the
+    movie folder (not recursively into extras subfolders like
+    'trailers/', 'behind the scenes/' etc. - these keep their own logic
+    per the Jellyfin scheme and are left untouched).
 
-    Videodateien erhalten zusätzlich ein Versions-Label, wenn eine
-    Schnittfassung erkannt wurde ('Directors Cut', 'Extended Cut', ...):
+    Video files additionally get a version label if a cut was detected
+    ('Directors Cut', 'Extended Cut', ...):
 
         Movie (2021) [imdbid-tt123] - Directors Cut.mkv
 
-    Wichtig: Der Dateiname muss zeichengenau mit dem Ordnernamen beginnen -
-    nur dann gruppiert Jellyfin die Dateien als Versionen desselben Films,
-    statt sie als eigenständige Filme zu behandeln.
+    Important: the file name must start character-for-character with the
+    folder name - only then does Jellyfin group the files as versions of
+    the same movie, instead of treating them as separate movies.
     """
     renames: list[tuple[Path, Path]] = []
     old_stem_lower = old_dirname.lower()
     base = sanitize_filename(new_dirname)
 
-    # Videodateien vorab sammeln: nur bei mehreren Fassungen im selben Ordner
-    # ist die Auflösung als zusätzliches Unterscheidungsmerkmal sinnvoll.
+    # Collect video files upfront: the resolution is only useful as an
+    # extra distinguishing feature when there are multiple cuts in the
+    # same folder.
     video_files = [
         p for p in sorted(movie_dir.iterdir())
         if p.is_file()
@@ -1646,28 +1651,28 @@ def plan_file_renames(
 
     for entry in sorted(movie_dir.iterdir()):
         if entry.is_dir():
-            continue  # Extras-Unterordner (trailers, backdrops, ...) unangetastet lassen
+            continue  # leave extras subfolders (trailers, backdrops, ...) untouched
 
         suffix = entry.suffix
-        stem = entry.stem  # Dateiname ohne letzte Endung (z.B. "Film.en" bei "Film.en.srt")
+        stem = entry.stem  # filename without the last extension (e.g. "Movie.en" for "Movie.en.srt")
 
-        # Von Jellyfin per festem Namen erkannte Extras (trailer.mp4, sample.mkv)
+        # Extras recognized by Jellyfin via a fixed name (trailer.mp4, sample.mkv)
         if stem.lower() in JELLYFIN_FIXED_VIDEO_NAMES:
             continue
 
-        # Bild-/Metadaten-Namen (poster.jpg, cover.png, theme.mp3, movie.jpg ...)
-        # nur überspringen, wenn es KEINE Videodatei ist.
+        # Image/metadata names (poster.jpg, cover.png, theme.mp3, movie.jpg ...)
+        # only skip if it's NOT a video file.
         if stem.lower() in JELLYFIN_FIXED_IMAGE_NAMES and suffix.lower() not in VIDEO_EXTENSIONS:
             continue
 
         if suffix.lower() in VIDEO_EXTENSIONS:
-            # --- Videodatei: ggf. Versions-Label nach Jellyfin-Schema anhängen ---
+            # --- Video file: append a version label per the Jellyfin scheme if applicable ---
             label = build_version_label(
                 stem, old_dirname, include_resolution=multiple_versions
             )
 
-            # Mehrteilige Dateien ('-cd1', '.part2', ...) behalten ihr Suffix,
-            # da Jellyfin sie sonst nicht mehr zusammensetzen kann.
+            # Multi-part files ('-cd1', '.part2', ...) keep their suffix,
+            # otherwise Jellyfin can no longer reassemble them.
             part_match = re.search(
                 r"(?i)[\s._-]*((?:cd|dvd|part|pt|disc|disk)[\s._-]?\d+|[\s._-]cd[a-d])$", stem
             )
@@ -1683,8 +1688,8 @@ def plan_file_renames(
             else:
                 new_name = f"{base}{suffix}"
 
-            # Notlösung bei gleichen Zielnamen: alten Dateinamen als Label nutzen,
-            # damit nichts überschrieben wird und die Gruppierung erhalten bleibt.
+            # Fallback for identical target names: use the old file name as
+            # a label, so nothing gets overwritten and grouping is preserved.
             if new_name.lower() in used_names:
                 fallback = sanitize_filename(stem).strip()
                 if fallback and fallback.lower() != base.lower():
@@ -1698,17 +1703,18 @@ def plan_file_renames(
             renames.append((entry, movie_dir / new_name))
             continue
 
-        # --- Nicht-Videodateien (Untertitel, .nfo, ...) ---
-        # Beginnt der Dateiname mit dem alten Ordnernamen, den Präfix durch den
-        # neuen kanonischen Namen ersetzen und den Rest (Sprach-/Flag-Suffixe)
-        # unverändert übernehmen.
+        # --- Non-video files (subtitles, .nfo, ...) ---
+        # If the file name starts with the old folder name, replace that
+        # prefix with the new canonical name and carry over the rest
+        # (language/flag suffixes) unchanged.
         if stem.lower().startswith(old_stem_lower):
-            rest = stem[len(old_dirname):]  # z.B. ".de.forced"
+            rest = stem[len(old_dirname):]  # e.g. ".de.forced"
             new_name = base + rest + suffix
             used_names.add(new_name.lower())
             renames.append((entry, movie_dir / new_name))
-        # alle anderen Dateien (z.B. eigene .nfo mit anderem Namen, Cover-Varianten)
-        # werden bewusst nicht angefasst, um nichts Falsches zu überschreiben.
+        # all other files (e.g. a custom .nfo with a different name, cover
+        # variants) are deliberately left untouched, to avoid overwriting
+        # anything incorrectly.
 
     return renames
 
@@ -1728,45 +1734,45 @@ def process_directory(
     undo: Optional[UndoLog] = None,
 ) -> tuple[str, str, str]:
     """
-    Verarbeitet einen einzelnen Filmordner.
+    Processes a single movie folder.
 
-    Rückgabe: (status, neuer_name, imdb_id) mit status aus:
-        'done'    - erfolgreich umbenannt (bzw. im Dry-Run: umbenennbar)
-        'skipped' - kein Treffer / vom Nutzer übersprungen
-        'error'   - Fehler (z.B. Zielordner existiert bereits)
+    Returns: (status, new_name, imdb_id) with status one of:
+        'done'    - successfully renamed (or renameable, in dry-run)
+        'skipped' - no match / skipped by the user
+        'error'   - error (e.g. target folder already exists)
     """
     old_name = movie_dir.name
 
-    print(f"\n== Verarbeite: '{old_name}' ==")
+    print(f"\n== Processing: '{old_name}' ==")
 
     if script is not None and script.enabled:
         script.blank()
         script.comment("=" * 60)
-        script.comment(f"Film: {old_name}")
+        script.comment(f"Movie: {old_name}")
         script.comment("=" * 60)
 
-    # 1) Alte Kodi/XBMC-Restordner entfernen (extrathumbs, extrafanart, ...)
+    # 1) Remove old Kodi/XBMC leftover folders (extrathumbs, extrafanart, ...)
     if kodi_cleanup:
         remove_kodi_leftover_dirs(movie_dir, apply=apply, script=script, undo=undo)
 
-    # Ordner, die bereits exakt dem Ziel-Schema entsprechen, werden direkt
-    # übernommen - ganz ohne (erneute, ggf. abweichende) Suche. Datei- und
-    # Untertitel-Handling laufen trotzdem normal weiter, damit z.B. noch
-    # vorhandene 'sub'-Unterordner auch in bereits korrekt benannten Ordnern
-    # aufgeräumt werden.
+    # Folders that already exactly match the target scheme are used
+    # directly - with no (repeated, potentially differing) search at
+    # all. File and subtitle handling still run normally, so e.g. any
+    # remaining 'sub' subfolders get cleaned up even in already
+    # correctly named folders.
     chosen = parse_canonical_dirname(old_name)
     if chosen is not None:
-        print(f"  Ordnername entspricht bereits dem Ziel-Schema ([imdbid-{chosen.imdb_id}]) - überspringe Suche.")
+        print(f"  Folder name already matches the target scheme ([imdbid-{chosen.imdb_id}]) - skipping search.")
     else:
         query, year = clean_query(old_name)
-        print(f"  Such-Query: '{query}'" + (f" (Jahr: {year})" if year else ""))
+        print(f"  Search query: '{query}'" + (f" (year: {year})" if year else ""))
 
-        # Reihenfolge: OMDb -> TMDB -> IMDB-Suggestion-API (erste Quelle mit
-        # Treffern gewinnt), erst danach ggf. manuelle IMDb-ID-Eingabe.
+        # Order: OMDb -> TMDB -> IMDB suggestion API (the first source
+        # with matches wins), only then a manual IMDb ID entry if needed.
         candidates = gather_candidates(query, year, omdb_key, tmdb_key, language=language)
 
-        # Falls ein Jahr im Ordnernamen erkannt wurde, Treffer mit passendem
-        # Jahr nach vorne sortieren (bessere Trefferqualität bei Remakes etc.).
+        # If a year was detected in the folder name, sort matches with a
+        # matching year to the front (better match quality for remakes etc.).
         if year:
             candidates.sort(key=lambda c: 0 if c.year == year else 1)
 
@@ -1775,38 +1781,38 @@ def process_directory(
             omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
             selection_timeout=selection_timeout,
         )
-        time.sleep(sleep_seconds)  # kleine Pause, um die APIs zu schonen
+        time.sleep(sleep_seconds)  # small pause to be gentle on the APIs
 
         if chosen is None:
-            print(f"  -> übersprungen: {old_name}")
+            print(f"  -> skipped: {old_name}")
             if script is not None and script.enabled:
-                script.comment("Kein Treffer / übersprungen - keine Aktion.")
+                script.comment("No match / skipped - no action taken.")
             return ("skipped", "", "")
 
-        # TMDB-Treffer haben zunächst keine imdb_id - erst jetzt auflösen, da
-        # für Jellyfin zwingend die IMDb-ID im Ordnernamen benötigt wird.
+        # TMDB matches initially have no imdb_id - only resolve it now,
+        # since Jellyfin requires the IMDb ID in the folder name.
         if chosen.source == "tmdb" and not chosen.imdb_id:
             if not chosen.tmdb_id or not tmdb_key:
-                print("  [FEHLER] TMDB-Treffer ohne auflösbare IMDb-ID. Übersprungen.")
+                print("  [ERROR] TMDB match with no resolvable IMDb ID. Skipped.")
                 return ("skipped", "", "")
             resolved_id = tmdb_resolve_imdb_id(chosen.tmdb_id, tmdb_key)
             time.sleep(sleep_seconds)
             if not resolved_id:
-                print("  [FEHLER] Konnte keine IMDb-ID zum TMDB-Treffer finden. Übersprungen.")
+                print("  [ERROR] Could not find an IMDb ID for the TMDB match. Skipped.")
                 return ("skipped", "", "")
             chosen.imdb_id = resolved_id
 
-        # 2) Deutschen Titel bevorzugen, falls vorhanden. TMDB-Treffer wurden
-        # bereits mit dem konfigurierten Sprachcode abgefragt und liefern den
-        # Titel bei vorhandener Übersetzung meist schon auf Deutsch - hier
-        # daher keine zusätzliche Abfrage nötig.
+        # 2) Prefer the German title, if available. TMDB matches were
+        # already queried with the configured language code and usually
+        # already return the title in German if a translation exists -
+        # no additional lookup needed here.
         #
-        # Bei allen anderen Quellen (OMDb, IMDB-Suggestion) wird der deutsche
-        # Titel bevorzugt über die TMDB-API nachgeladen (sofern ein TMDB-Key
-        # vorhanden ist). Das direkte Scrapen der IMDB-Seite (get_german_title)
-        # dient nur noch als letzter Rückfall ohne TMDB-Key, da IMDB
-        # automatisierte Anfragen mittlerweile zuverlässig blockiert
-        # (Status 202 ohne Inhalt statt der erwarteten Seite).
+        # For all other sources (OMDb, IMDB suggestion), the German
+        # title is preferably loaded via the TMDB API (provided a TMDB
+        # key is available). Directly scraping the IMDB page
+        # (get_german_title) is now only a last-resort fallback without
+        # a TMDB key, since IMDB now reliably blocks automated requests
+        # (status 202 with no content instead of the expected page).
         if german_title and chosen.source != "tmdb":
             de_title: Optional[str] = None
             if tmdb_key:
@@ -1819,52 +1825,52 @@ def process_directory(
                 time.sleep(sleep_seconds)
             if de_title:
                 if de_title != chosen.title:
-                    print(f"  Deutscher Titel gefunden: '{de_title}' (Original: '{chosen.title}')")
+                    print(f"  German title found: '{de_title}' (original: '{chosen.title}')")
                 chosen.title = de_title
             else:
-                print(f"  Kein deutscher Titel gefunden, verwende Originaltitel: '{chosen.title}'")
+                print(f"  No German title found, using the original title: '{chosen.title}'")
 
     new_dirname = sanitize_filename(build_canonical_name(chosen))
     new_dir_path = movie_dir.parent / new_dirname
 
-    # 3) Dateien im Hauptordner umbenennen
+    # 3) Rename files in the main folder
     file_renames = plan_file_renames(movie_dir, old_name, new_dirname)
 
-    # 4) Untertitel aus 'sub'-Unterordnern in den Hauptordner verschieben.
-    #    Die geplanten Zielnamen aus (3) werden reserviert, damit es keine
-    #    Namenskollisionen gibt.
+    # 4) Move subtitles out of 'sub' subfolders into the main folder.
+    #    The target names planned in (3) are reserved, so there are no
+    #    name collisions.
     reserved = {new_f.name for _old_f, new_f in file_renames}
     sub_moves = plan_sub_folder_moves(movie_dir, new_dirname, reserved_names=reserved)
 
-    # ---- Vorschau ausgeben ----
-    print("\n  --- Vorschau ---")
-    print(f"  Ordner : '{old_name}'")
+    # ---- Print preview ----
+    print("\n  --- Preview ---")
+    print(f"  Folder : '{old_name}'")
     print(f"        -> '{new_dirname}'")
 
     if sub_moves:
-        print("  Untertitel aus Unterordner verschieben:")
+        print("  Move subtitles out of subfolder:")
         for src, dst, sub_dir in sub_moves:
             rel_src = src.relative_to(movie_dir)
             print(f"    '{rel_src}'  ->  '{dst.name}'")
 
     if file_renames:
-        print("  Dateien umbenennen:")
+        print("  Rename files:")
         for old_f, new_f in file_renames:
             if old_f.name == new_f.name:
-                print(f"    '{old_f.name}'  (unverändert)")
+                print(f"    '{old_f.name}'  (unchanged)")
             else:
                 print(f"    '{old_f.name}'  ->  '{new_f.name}'")
 
     if not sub_moves and not file_renames:
-        print("  (keine Dateiänderungen nötig)")
+        print("  (no file changes needed)")
     print("  ----------------")
 
-    # ---- Bash-Skript-Ausgabe ----
+    # ---- Bash script output ----
     if script is not None and script.enabled:
-        script.comment(f"Ziel: {new_dirname}")
+        script.comment(f"Target: {new_dirname}")
         for src, dst, sub_dir in sub_moves:
             script.mv(src, dst)
-        # leere sub-Ordner nach dem Verschieben entfernen
+        # remove empty sub folders after moving
         for sub_dir in sorted({s for _, _, s in sub_moves}):
             script.rmdir_if_empty(sub_dir)
         for old_f, new_f in file_renames:
@@ -1874,47 +1880,47 @@ def process_directory(
             script.mv(movie_dir, new_dir_path)
 
     if not apply:
-        print("  [DRY-RUN] Keine Änderungen vorgenommen.")
+        print("  [DRY-RUN] No changes made.")
         return ("done", new_dirname, chosen.imdb_id)
 
     if new_dir_path.exists() and new_dir_path != movie_dir:
-        print(f"  [FEHLER] Zielordner existiert bereits: '{new_dir_path}'. Übersprungen.")
+        print(f"  [ERROR] Target folder already exists: '{new_dir_path}'. Skipped.")
         return ("error", new_dirname, chosen.imdb_id)
 
-    # ---- Ausführung ----
-    # Jede erfolgreiche Aktion wird im Undo-Protokoll vermerkt, damit sich
-    # der komplette Lauf per Bash-Skript zurückdrehen lässt.
+    # ---- Execution ----
+    # Every successful action is recorded in the undo log, so the entire
+    # run can be reverted via the bash script.
     if undo is not None and undo.enabled:
         undo.note_movie(old_name, new_dirname)
 
-    # a) Untertitel aus dem sub-Ordner verschieben
+    # a) Move subtitles out of the sub folder
     for src, dst, _sub_dir in sub_moves:
         try:
             shutil.move(str(src), str(dst))
-            print(f"  -> verschoben: '{src.name}'  =>  '{dst.name}'")
+            print(f"  -> moved: '{src.name}'  =>  '{dst.name}'")
             if undo is not None:
                 undo.record_move(src, dst)
         except (OSError, shutil.Error) as exc:
-            print(f"  [FEHLER] Konnte '{src.name}' nicht verschieben: {exc}")
+            print(f"  [ERROR] Could not move '{src.name}': {exc}")
 
-    # b) danach leere sub-Ordner entfernen
+    # b) then remove empty sub folders
     for sub_dir in sorted({s for _, _, s in sub_moves}):
         try:
-            # rglob-Struktur kann verschachtelte leere Ordner hinterlassen
+            # the rglob structure can leave nested empty folders behind
             for nested in sorted(sub_dir.rglob("*"), reverse=True):
                 if nested.is_dir() and not any(nested.iterdir()):
                     nested.rmdir()
             if not any(sub_dir.iterdir()):
                 sub_dir.rmdir()
-                print(f"  -> leerer Unterordner entfernt: '{sub_dir.name}/'")
+                print(f"  -> empty subfolder removed: '{sub_dir.name}/'")
                 if undo is not None:
                     undo.record_rmdir(sub_dir)
             else:
-                print(f"  [INFO] '{sub_dir.name}/' nicht leer, bleibt bestehen.")
+                print(f"  [INFO] '{sub_dir.name}/' not empty, left as is.")
         except OSError as exc:
-            print(f"  [WARN] Konnte '{sub_dir.name}/' nicht entfernen: {exc}")
+            print(f"  [WARN] Could not remove '{sub_dir.name}/': {exc}")
 
-    # c) Dateien im Hauptordner umbenennen (noch im alten Ordnerpfad)
+    # c) rename files in the main folder (still under the old folder path)
     for old_f, new_f in file_renames:
         if old_f.name == new_f.name:
             continue
@@ -1924,20 +1930,20 @@ def process_directory(
             if undo is not None:
                 undo.record_move(old_f, target)
         except OSError as exc:
-            print(f"  [FEHLER] Konnte '{old_f.name}' nicht umbenennen: {exc}")
+            print(f"  [ERROR] Could not rename '{old_f.name}': {exc}")
 
-    # d) zuletzt den Filmordner selbst umbenennen
+    # d) finally rename the movie folder itself
     if new_dirname != old_name:
         try:
             movie_dir.rename(new_dir_path)
-            print(f"  -> umbenannt: '{old_name}'  =>  '{new_dirname}'")
+            print(f"  -> renamed: '{old_name}'  =>  '{new_dirname}'")
             if undo is not None:
                 undo.record_move(movie_dir, new_dir_path)
         except OSError as exc:
-            print(f"  [FEHLER] Konnte Ordner nicht umbenennen: {exc}")
+            print(f"  [ERROR] Could not rename folder: {exc}")
             return ("error", new_dirname, chosen.imdb_id)
     else:
-        print("  -> Ordnername war bereits korrekt.")
+        print("  -> folder name was already correct.")
 
     return ("done", new_dirname, chosen.imdb_id)
 
@@ -1958,201 +1964,201 @@ def parse_args(config: dict) -> argparse.Namespace:
         prog="movie_renamer.py",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Benennt Filmordner und -dateien nach dem Jellyfin-Namensschema um.\n"
-            "Filmdaten werden bei OMDb, TMDB und IMDB gesucht (in dieser Reihenfolge).\n"
+            "Renames movie folders and files according to the Jellyfin naming scheme.\n"
+            "Movie data is looked up via OMDb, TMDB, and IMDB (in that order).\n"
             "\n"
-            "Ergebnis:\n"
-            "    Movie Name (Jahr) [imdbid-ttXXXXXXX]/\n"
-            "        Movie Name (Jahr) [imdbid-ttXXXXXXX].mkv\n"
-            "        Movie Name (Jahr) [imdbid-ttXXXXXXX] - Directors Cut.mkv\n"
-            "        Movie Name (Jahr) [imdbid-ttXXXXXXX].de.srt\n"
+            "Result:\n"
+            "    Movie Name (Year) [imdbid-ttXXXXXXX]/\n"
+            "        Movie Name (Year) [imdbid-ttXXXXXXX].mkv\n"
+            "        Movie Name (Year) [imdbid-ttXXXXXXX] - Directors Cut.mkv\n"
+            "        Movie Name (Year) [imdbid-ttXXXXXXX].de.srt\n"
             "\n"
-            "Ohne --apply passiert NICHTS: Es wird nur angezeigt, was geschehen wuerde."
+            "Without --apply nothing happens: only a preview of what would happen is shown."
         ),
         epilog=(
-            "BEISPIELE\n"
-            "  movie_renamer.py -d /mnt/nas/filme\n"
-            "        Vorschau der naechsten 10 Ordner, ohne etwas zu veraendern.\n"
+            "EXAMPLES\n"
+            "  movie_renamer.py -d /mnt/nas/movies\n"
+            "        Preview of the next 10 folders, without changing anything.\n"
             "\n"
-            "  movie_renamer.py -d /mnt/nas/filme --apply\n"
-            "        Die naechsten 10 Ordner wirklich umbenennen (mit Undo-Protokoll).\n"
+            "  movie_renamer.py -d /mnt/nas/movies --apply\n"
+            "        Actually rename the next 10 folders (with an undo log).\n"
             "\n"
-            "  movie_renamer.py -d /mnt/nas/filme --apply -n 50\n"
-            "        50 Ordner in einem Durchgang bearbeiten (0 = alle).\n"
+            "  movie_renamer.py -d /mnt/nas/movies --apply -n 50\n"
+            "        Process 50 folders in one pass (0 = all).\n"
             "\n"
-            "  movie_renamer.py -d /mnt/nas/filme --status\n"
-            "        Nur anzeigen, wie viele Ordner erledigt bzw. offen sind.\n"
+            "  movie_renamer.py -d /mnt/nas/movies --status\n"
+            "        Just show how many folders are done vs. still open.\n"
             "\n"
-            "  movie_renamer.py -d /mnt/nas/filme --script-out plan.sh\n"
-            "        Alle geplanten Aktionen als Bash-Skript speichern statt ausfuehren.\n"
+            "  movie_renamer.py -d /mnt/nas/movies --script-out plan.sh\n"
+            "        Save all planned actions as a bash script instead of running them.\n"
             "\n"
-            "  bash undo/undo_lauf-0003_*.sh\n"
-            "        Einen kompletten Lauf rueckgaengig machen.\n"
+            "  bash undo/undo_run-0003_*.sh\n"
+            "        Undo an entire run.\n"
             "\n"
-            "API-KEYS (empfohlen, kostenlos)\n"
+            "API KEYS (recommended, free)\n"
             "  OMDb: https://www.omdbapi.com/apikey.aspx\n"
             "  TMDB: https://www.themoviedb.org/settings/api\n"
             "\n"
-            "  echo 'DEIN_OMDB_KEY' > .config/omdb_api_key\n"
-            "  echo 'DEIN_TMDB_KEY' > .config/tmdb_api_key\n"
+            "  echo 'YOUR_OMDB_KEY' > .config/omdb_api_key\n"
+            "  echo 'YOUR_TMDB_KEY' > .config/tmdb_api_key\n"
             "  chmod 600 .config/*_api_key\n"
             "\n"
-            "GLOBALE KONFIGURATION\n"
-            "  In .config/config.json lassen sich Standardwerte dauerhaft setzen:\n"
-            "  'language' (TMDB-Sprachcode), 'batch_size' (Ordner pro Lauf),\n"
-            "  'selection_timeout' (Sekunden bis zur automatischen Auswahl von Option 1)\n"
-            "  und 'delete_kodi_leftovers' (true/yes zum Loeschen alter Kodi-Restordner,\n"
-            "  Standard: aus - false/no).\n"
-            "  Die Datei wird beim ersten Start automatisch mit Standardwerten angelegt.\n"
-            "  Kommandozeilenargumente (--language, -n/--limit, --selection-timeout,\n"
-            "  --delete-kodi-leftovers) haben Vorrang.\n"
+            "GLOBAL CONFIGURATION\n"
+            "  Default values can be set permanently in .config/config.json:\n"
+            "  'language' (TMDB language code), 'batch_size' (folders per run),\n"
+            "  'selection_timeout' (seconds until option 1 is auto-selected),\n"
+            "  and 'delete_kodi_leftovers' (true/yes to delete old Kodi leftover\n"
+            "  folders, default: off - false/no).\n"
+            "  The file is created automatically with default values on first run.\n"
+            "  Command-line arguments (--language, -n/--limit, --selection-timeout,\n"
+            "  --delete-kodi-leftovers) take precedence.\n"
             "\n"
-            "Ausfuehrliche Dokumentation: siehe README.md neben diesem Skript.\n"
+            "Detailed documentation: see README.md next to this script.\n"
         ),
     )
 
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
-        help="Version anzeigen und beenden.",
+        help="Show the version and exit.",
     )
 
-    # ---------------- Grundlegendes ----------------
-    grp_basic = parser.add_argument_group("Grundlegendes")
+    # ---------------- Basics ----------------
+    grp_basic = parser.add_argument_group("Basics")
     grp_basic.add_argument(
-        "-d", "--directory", type=Path, default=Path.cwd(), metavar="PFAD",
-        help="Verzeichnis mit den Filmordnern (Standard: aktuelles Verzeichnis).",
+        "-d", "--directory", type=Path, default=Path.cwd(), metavar="PATH",
+        help="Directory containing the movie folders (default: current directory).",
     )
     grp_basic.add_argument(
         "--apply", action="store_true",
-        help="Aenderungen wirklich durchfuehren. OHNE diesen Schalter: reiner Dry-Run.",
+        help="Actually make the changes. WITHOUT this flag: pure dry run.",
     )
     grp_basic.add_argument(
         "--yes", action="store_true",
-        help="Immer den besten Treffer automatisch uebernehmen, keine Rueckfragen (Vorsicht!).",
+        help="Always automatically take the best match, no follow-up questions (careful!).",
     )
     grp_basic.add_argument(
         "--fully-automatic", action="store_true",
         help=(
-            "Silent-Run: nie auf Benutzereingaben warten, immer automatisch den besten "
-            "Treffer verwenden (impliziert --yes). ACHTUNG: kann zu falschen Zuordnungen "
-            "fuehren - beim Start erscheint ein deutlicher Warnhinweis. Die Stapelgroesse "
-            "(-n/--limit bzw. batch_size aus config.json) gilt unveraendert weiter."
+            "Silent run: never wait for user input, always automatically use the best "
+            "match (implies --yes). WARNING: can lead to incorrect matches - a clear "
+            "warning is shown on startup. The batch size (-n/--limit or batch_size "
+            "from config.json) still applies unchanged."
         ),
     )
     grp_basic.add_argument(
         "--status", action="store_true",
-        help="Nur den aktuellen Fortschritt anzeigen und beenden.",
+        help="Just show the current progress and exit.",
     )
 
-    # ---------------- Stapelverarbeitung ----------------
+    # ---------------- Batch processing ----------------
     grp_batch = parser.add_argument_group(
-        "Stapelverarbeitung und Fortschritt",
-        "Das Skript merkt sich, welche Ordner erledigt sind, und macht beim "
-        "naechsten Aufruf dort weiter. Fortschritt wird nur mit --apply gespeichert.",
+        "Batch processing and progress",
+        "The script remembers which folders are done and continues there on the "
+        "next call. Progress is only saved with --apply.",
     )
     grp_batch.add_argument(
-        "-n", "--limit", type=int, default=default_batch_size, metavar="ANZAHL",
+        "-n", "--limit", type=int, default=default_batch_size, metavar="COUNT",
         help=(
-            f"Ordner pro Aufruf (Standard: {default_batch_size}, aus config.json "
-            "bzw. eingebauter Vorgabe; 0 = alle auf einmal)."
+            f"Folders per run (default: {default_batch_size}, from config.json "
+            "or the built-in default; 0 = all at once)."
         ),
     )
     grp_batch.add_argument(
-        "--state-file", type=Path, default=DEFAULT_STATE_FILE, metavar="DATEI",
-        help=f"Datei fuer den Fortschritt (Standard: {DEFAULT_STATE_FILE}).",
+        "--state-file", type=Path, default=DEFAULT_STATE_FILE, metavar="FILE",
+        help=f"File for the progress state (default: {DEFAULT_STATE_FILE}).",
     )
     grp_batch.add_argument(
         "--reset-state", action="store_true",
-        help="Fortschritt fuer dieses Verzeichnis verwerfen und von vorn beginnen.",
+        help="Discard the progress for this directory and start over.",
     )
     grp_batch.add_argument(
         "--ignore-state", action="store_true",
-        help="Fortschritt fuer diesen einen Lauf ignorieren, ohne ihn zu loeschen.",
+        help="Ignore the progress for this one run, without deleting it.",
     )
     grp_batch.add_argument(
         "--skip-failed", action="store_true",
-        help="Zuvor erfolglose Ordner nicht erneut versuchen (Standard: erneut versuchen).",
+        help="Don't retry previously unsuccessful folders (default: retry).",
     )
 
-    # ---------------- Umbenennung ----------------
-    grp_rename = parser.add_argument_group("Verhalten beim Umbenennen")
+    # ---------------- Renaming behavior ----------------
+    grp_rename = parser.add_argument_group("Renaming behavior")
     grp_rename.add_argument(
         "--delete-kodi-leftovers",
         action=argparse.BooleanOptionalAction, default=default_delete_kodi_leftovers,
         help=(
-            "Alte Kodi/XBMC-Ordner (extrathumbs, extrafanart, ...) loeschen. "
-            f"Standard: {'ja' if default_delete_kodi_leftovers else 'nein'}, aus "
-            "config.json ('delete_kodi_leftovers': true/yes) bzw. eingebauter Vorgabe "
-            "(sicherheitshalber AUS). Gelöschte Ordner sind nicht wiederherstellbar. "
-            "Mit --no-delete-kodi-leftovers explizit deaktivieren."
+            "Delete old Kodi/XBMC folders (extrathumbs, extrafanart, ...). "
+            f"Default: {'yes' if default_delete_kodi_leftovers else 'no'}, from "
+            "config.json ('delete_kodi_leftovers': true/yes) or the built-in "
+            "default (off, for safety). Deleted folders cannot be restored. "
+            "Use --no-delete-kodi-leftovers to explicitly disable it."
         ),
     )
     grp_rename.add_argument(
         "--no-german-title", action="store_true",
-        help="Originaltitel verwenden statt den deutschen Titel zu bevorzugen.",
+        help="Use the original title instead of preferring the German title.",
     )
     grp_rename.add_argument(
-        "--sleep", type=float, default=0.5, metavar="SEK",
-        help="Pause zwischen den API-Anfragen in Sekunden (Standard: 0.5).",
+        "--sleep", type=float, default=0.5, metavar="SEC",
+        help="Pause between API requests in seconds (default: 0.5).",
     )
     grp_rename.add_argument(
-        "--language", type=str, default=default_language, metavar="SPRACHCODE",
+        "--language", type=str, default=default_language, metavar="LANGCODE",
         help=(
-            f"Sprachcode für TMDB-Abfragen, z.B. 'de-DE' oder 'en-US' "
-            f"(Standard: {default_language}, aus config.json bzw. eingebauter Vorgabe)."
+            f"Language code for TMDB queries, e.g. 'de-DE' or 'en-US' "
+            f"(default: {default_language}, from config.json or the built-in default)."
         ),
     )
     grp_rename.add_argument(
-        "--selection-timeout", type=float, default=default_selection_timeout, metavar="SEK",
+        "--selection-timeout", type=float, default=default_selection_timeout, metavar="SEC",
         help=(
-            "Wartezeit auf eine Eingabe bei der Treffer-Auswahl, danach wird automatisch "
-            f"Option 1 verwendet (Standard: {default_selection_timeout:.0f}, aus config.json "
-            "bzw. eingebauter Vorgabe; 0 = unbegrenzt warten)."
+            "Time to wait for input during match selection, after which option 1 is "
+            f"automatically used (default: {default_selection_timeout:.0f}, from config.json "
+            "or the built-in default; 0 = wait indefinitely)."
         ),
     )
 
-    # ---------------- API-Keys ----------------
+    # ---------------- API keys ----------------
     grp_api = parser.add_argument_group(
-        "API-Keys",
-        "Ohne Angabe wird automatisch gesucht in: .config/<name>_api_key im "
-        "Projektverzeichnis, <name>_api_key.txt neben dem Skript, der "
-        "Umgebungsvariable OMDB_API_KEY/TMDB_API_KEY sowie ~/.<name>_api_key.",
+        "API keys",
+        "If not specified, these are searched automatically: .config/<name>_api_key "
+        "in the project directory, <name>_api_key.txt next to the script, the "
+        "OMDB_API_KEY/TMDB_API_KEY environment variable, and ~/.<name>_api_key.",
     )
     grp_api.add_argument(
         "--omdb-key", type=str, default=None, metavar="KEY",
-        help="OMDb API-Key direkt angeben.",
+        help="Provide the OMDb API key directly.",
     )
     grp_api.add_argument(
-        "--omdb-key-file", type=Path, default=None, metavar="DATEI",
-        help="Datei, aus der der OMDb-Key gelesen wird.",
+        "--omdb-key-file", type=Path, default=None, metavar="FILE",
+        help="File the OMDb key is read from.",
     )
     grp_api.add_argument(
         "--tmdb-key", type=str, default=None, metavar="KEY",
-        help="TMDB API-Key (v3 auth) direkt angeben.",
+        help="Provide the TMDB API key (v3 auth) directly.",
     )
     grp_api.add_argument(
-        "--tmdb-key-file", type=Path, default=None, metavar="DATEI",
-        help="Datei, aus der der TMDB-Key gelesen wird.",
+        "--tmdb-key-file", type=Path, default=None, metavar="FILE",
+        help="File the TMDB key is read from.",
     )
 
-    # ---------------- Protokolle ----------------
-    grp_log = parser.add_argument_group("Protokolle und Undo")
+    # ---------------- Logs ----------------
+    grp_log = parser.add_argument_group("Logs and undo")
     grp_log.add_argument(
-        "--undo-dir", type=Path, default=DEFAULT_UNDO_DIR, metavar="PFAD",
+        "--undo-dir", type=Path, default=DEFAULT_UNDO_DIR, metavar="PATH",
         help=(
-            "Ablage der Undo-Protokolle. Pro Lauf entsteht ein Bash-Skript mit "
-            f"Lauf-Nummer und Zeitstempel (Standard: {DEFAULT_UNDO_DIR})."
+            "Where undo logs are stored. Each run produces a bash script with a "
+            f"run number and timestamp (default: {DEFAULT_UNDO_DIR})."
         ),
     )
     grp_log.add_argument(
         "--no-undo-log", action="store_true",
-        help="Kein Undo-Protokoll schreiben (nicht empfohlen).",
+        help="Don't write an undo log (not recommended).",
     )
     grp_log.add_argument(
-        "--script-out", type=Path, default=None, metavar="DATEI",
+        "--script-out", type=Path, default=None, metavar="FILE",
         help=(
-            "Alle geplanten Aktionen als ausfuehrbares Bash-Skript speichern. "
-            "Mit oder ohne --apply kombinierbar."
+            "Save all planned actions as an executable bash script. "
+            "Can be combined with or without --apply."
         ),
     )
 
@@ -2161,15 +2167,15 @@ def parse_args(config: dict) -> argparse.Namespace:
 
 def ensure_project_dirs() -> None:
     """
-    Legt die Projektunterverzeichnisse '.config' und 'undo' an, falls sie
-    noch fehlen. So funktioniert das Skript direkt nach dem Auspacken, ohne
-    dass die Struktur von Hand erzeugt werden muss.
+    Creates the project subdirectories '.config' and 'undo' if they don't
+    exist yet. This way the script works right after unpacking, without
+    the structure having to be created by hand.
     """
     for directory in (CONFIG_DIR, UNDO_DIR):
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            print(f"[WARN] Konnte '{directory}' nicht anlegen: {exc}")
+            print(f"[WARN] Could not create '{directory}': {exc}")
 
 
 def main() -> None:
@@ -2179,7 +2185,7 @@ def main() -> None:
     base_dir: Path = args.directory.resolve()
 
     if not base_dir.is_dir():
-        print(f"[FEHLER] '{base_dir}' ist kein gültiges Verzeichnis.")
+        print(f"[ERROR] '{base_dir}' is not a valid directory.")
         sys.exit(1)
 
     state = StateStore(args.state_file, base_dir)
@@ -2187,16 +2193,16 @@ def main() -> None:
     if args.reset_state:
         state.reset_library()
         state.save()
-        print(f"Fortschritt für '{base_dir}' zurückgesetzt.")
+        print(f"Progress for '{base_dir}' has been reset.")
         if not args.status:
-            print("Starte nun von vorn.\n")
+            print("Starting over now.\n")
 
     subdirs = sorted(p for p in base_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
     if not subdirs:
-        print(f"Keine Unterverzeichnisse in '{base_dir}' gefunden.")
+        print(f"No subdirectories found in '{base_dir}'.")
         return
 
-    # ---- Offene Ordner ermitteln ----
+    # ---- Determine open folders ----
     def is_pending(d: Path) -> bool:
         if args.ignore_state:
             return True
@@ -2209,34 +2215,34 @@ def main() -> None:
     pending = [d for d in subdirs if is_pending(d)]
     done_count, skipped_count = state.stats()
 
-    # ---- Statusanzeige ----
-    print(f"Verzeichnis      : {base_dir}")
-    print(f"Sprache (TMDB)   : {args.language}")
+    # ---- Status display ----
+    print(f"Directory        : {base_dir}")
+    print(f"Language (TMDB)  : {args.language}")
     timeout_info = (
-        f"{args.selection_timeout:.0f}s" if args.selection_timeout > 0 else "aus (unbegrenzt)"
+        f"{args.selection_timeout:.0f}s" if args.selection_timeout > 0 else "off (unlimited)"
     )
-    print(f"Auswahl-Timeout  : {timeout_info}")
-    print(f"Ordner insgesamt : {len(subdirs)}")
-    print(f"Bereits erledigt : {done_count}")
+    print(f"Selection timeout: {timeout_info}")
+    print(f"Total folders    : {len(subdirs)}")
+    print(f"Already done     : {done_count}")
     if skipped_count:
-        hinweis = "werden erneut versucht" if not args.skip_failed else "werden übersprungen"
-        print(f"Früher übersprungen: {skipped_count} ({hinweis})")
-    print(f"Noch offen       : {len(pending)}")
+        hint = "will be retried" if not args.skip_failed else "will be skipped"
+        print(f"Previously skipped: {skipped_count} ({hint})")
+    print(f"Still open       : {len(pending)}")
 
     if args.status:
-        print(f"\nZustandsdatei: {args.state_file}")
-        print(f"Bisherige Läufe: {state.data.get('run_counter', 0)}")
+        print(f"\nState file: {args.state_file}")
+        print(f"Runs so far: {state.data.get('run_counter', 0)}")
         return
 
     if not pending:
-        print("\nAlles erledigt - nichts mehr zu tun.")
-        print("Mit '--reset-state' kann von vorn begonnen werden.")
+        print("\nAll done - nothing left to do.")
+        print("Use '--reset-state' to start over.")
         return
 
-    # ---- Auf Stapelgröße begrenzen ----
+    # ---- Limit to the batch size ----
     batch = pending if args.limit <= 0 else pending[: args.limit]
 
-    # ---- API-Keys ermitteln ----
+    # ---- Determine API keys ----
     omdb_key = load_api_key(
         args.omdb_key, "OMDB_API_KEY", OMDB_KEY_FILES, args.omdb_key_file, label="OMDb"
     )
@@ -2244,43 +2250,43 @@ def main() -> None:
         args.tmdb_key, "TMDB_API_KEY", TMDB_KEY_FILES, args.tmdb_key_file, label="TMDB"
     )
     if not omdb_key:
-        print("  [INFO] Kein OMDb-Key gefunden - OMDb wird übersprungen.")
+        print("  [INFO] No OMDb key found - OMDb will be skipped.")
     if not tmdb_key:
-        print("  [INFO] Kein TMDB-Key gefunden - TMDB wird übersprungen.")
+        print("  [INFO] No TMDB key found - TMDB will be skipped.")
 
-    # ---- Lauf-Nummer vergeben, Undo-Protokoll vorbereiten ----
+    # ---- Assign a run number, prepare the undo log ----
     run_number = state.next_run_number()
     started_stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
 
     undo_path: Optional[Path] = None
     if args.apply and not args.no_undo_log:
-        undo_path = args.undo_dir / f"undo_lauf-{run_number:04d}_{started_stamp}.sh"
+        undo_path = args.undo_dir / f"undo_run-{run_number:04d}_{started_stamp}.sh"
     undo = UndoLog(undo_path, run_number)
 
     script = ShellScriptWriter(args.script_out)
 
     auto_yes = args.yes or args.fully_automatic
 
-    print(f"\nLauf-Nummer      : {run_number}")
-    print(f"Startzeit        : {time.strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"Modus            : {'ANWENDEN (--apply)' if args.apply else 'DRY-RUN (nichts wird verändert)'}")
-    print(f"In diesem Lauf   : {len(batch)} von {len(pending)} offenen Ordnern")
+    print(f"\nRun number       : {run_number}")
+    print(f"Start time       : {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Mode             : {'APPLY (--apply)' if args.apply else 'DRY-RUN (nothing will change)'}")
+    print(f"This run         : {len(batch)} of {len(pending)} open folders")
     if script.enabled:
-        print(f"Bash-Skript      : {args.script_out}")
+        print(f"Bash script      : {args.script_out}")
     if undo.enabled:
-        print(f"Undo-Protokoll   : {undo_path}")
+        print(f"Undo log         : {undo_path}")
 
     if args.fully_automatic:
         print("\n" + "!" * 70)
-        print("!! WARNUNG: --fully-automatic aktiv (Silent-Run)")
+        print("!! WARNING: --fully-automatic active (silent run)")
         print("!!")
-        print("!! Es wird NIE auf Benutzereingaben gewartet - bei jedem Ordner wird")
-        print("!! automatisch der erste Suchtreffer uebernommen, auch bei mehrdeutigen")
-        print("!! oder unsicheren Treffern (z.B. gleichnamige Filme/Remakes/Serien).")
-        print("!! Das kann zu FALSCHEN Zuordnungen fuehren! Pruefe das Ergebnis danach")
-        print("!! unbedingt, oder nutze vorher einen Dry-Run (ohne --apply) zur Kontrolle.")
+        print("!! It will NEVER wait for user input - for every folder, the first")
+        print("!! search match is used automatically, even for ambiguous or")
+        print("!! uncertain matches (e.g. movies with the same name, remakes, series).")
+        print("!! This can lead to WRONG matches! Be sure to check the result")
+        print("!! afterwards, or use a dry run (without --apply) beforehand to review it.")
         print("!!")
-        print(f"!! Die Stapelgroesse gilt weiterhin: {len(batch)} von {len(pending)} offenen Ordnern.")
+        print(f"!! The batch size still applies: {len(batch)} of {len(pending)} open folders.")
         print("!" * 70)
 
     processed = 0
@@ -2306,47 +2312,47 @@ def main() -> None:
             processed += 1
             results[status] = results.get(status, 0) + 1
 
-            # Fortschritt nur bei echten Änderungen dauerhaft merken - im
-            # Dry-Run soll der nächste Lauf dieselben Ordner erneut zeigen.
+            # Only remember progress permanently on real changes - in a
+            # dry run the next run should show the same folders again.
             if args.apply:
                 if status == "done":
                     state.mark_done(old_name, new_name, run_number, imdb_id)
                 elif status == "skipped":
-                    state.mark_skipped(old_name, "kein Treffer / übersprungen", run_number)
-                # 'error' wird bewusst NICHT gemerkt, damit es erneut versucht wird.
-                state.save()  # nach jedem Film sichern (Abbruch-/Absturzsicher)
+                    state.mark_skipped(old_name, "no match / skipped", run_number)
+                # 'error' is deliberately NOT recorded, so it's retried.
+                state.save()  # save after every movie (crash/interrupt safe)
 
     except KeyboardInterrupt:
-        print("\n\nAbgebrochen durch Nutzer.")
+        print("\n\nAborted by user.")
     finally:
         if args.apply:
             state.save()
         script.write()
         written = undo.write()
 
-        # ---- Abschlussbericht ----
+        # ---- Final report ----
         print("\n" + "=" * 60)
-        print(f"Lauf {run_number} beendet um {time.strftime('%Y-%m-%d %H:%M:%S')}")
-        print(f"  Bearbeitet   : {processed}")
-        print(f"  Umbenannt    : {results.get('done', 0)}")
-        print(f"  Übersprungen : {results.get('skipped', 0)}")
+        print(f"Run {run_number} finished at {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"  Processed : {processed}")
+        print(f"  Renamed   : {results.get('done', 0)}")
+        print(f"  Skipped   : {results.get('skipped', 0)}")
         if results.get("error"):
-            print(f"  Fehler       : {results['error']}")
+            print(f"  Errors    : {results['error']}")
 
         rest = len(pending) - processed
         if rest > 0:
-            print(f"\nNoch offen: {rest} Ordner.")
-            print("Einfach denselben Befehl erneut aufrufen, um weiterzumachen.")
+            print(f"\nStill open: {rest} folders.")
+            print("Just run the same command again to continue.")
         elif args.apply:
-            print("\nAlle Ordner abgearbeitet.")
+            print("\nAll folders processed.")
 
         if written:
-            print(f"\nUndo-Protokoll: {written}")
-            print(f"Diesen Lauf rückgängig machen mit:  bash {written}")
+            print(f"\nUndo log: {written}")
+            print(f"Undo this run with:  bash {written}")
 
         if not args.apply:
-            print("\nHinweis: Dies war ein Dry-Run - es wurde nichts verändert")
-            print("und kein Fortschritt gespeichert. Mit '--apply' wirklich umbenennen.")
+            print("\nNote: this was a dry run - nothing was changed")
+            print("and no progress was saved. Use '--apply' to actually rename.")
 
 
 if __name__ == "__main__":

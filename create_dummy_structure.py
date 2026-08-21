@@ -4,17 +4,17 @@
 create_dummy_structure.py
 ==========================
 
-Hilfsskript für Tests: liest die Verzeichnisstruktur eines Input-Pfads
-(z.B. eine echte Filme-Bibliothek) und legt im Output-Pfad die exakt
-gleiche Ordner-/Dateistruktur an - jedoch nur mit leeren (0-Byte)
-Dateien statt der echten (oft riesigen) Filmdateien.
+Helper script for testing: reads the directory structure of an input
+path (e.g. a real movie library) and recreates the exact same
+folder/file structure at the output path - but with only empty (0-byte)
+files instead of the real (often huge) movie files.
 
-So lässt sich movie_renamer.py gefahrlos an einer Kopie der Struktur
-testen, ohne die Original-Bibliothek zu berühren oder Terabytes an
-Speicherplatz zu benötigen.
+This lets movie_renamer.py be tested safely against a copy of the
+structure, without touching the original library or needing terabytes
+of disk space.
 
-Beispiel:
-    python create_dummy_structure.py "D:\\Filme" "D:\\Filme_test"
+Example:
+    python create_dummy_structure.py "D:\\Movies" "D:\\Movies_test"
 """
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ from pathlib import Path
 
 def build_dummy_structure(input_path: Path, output_path: Path) -> tuple[int, int]:
     """
-    Spiegelt die Verzeichnisstruktur von input_path nach output_path,
-    legt dabei alle Unterordner an und erzeugt für jede Datei eine
-    gleichnamige leere Datei.
+    Mirrors the directory structure from input_path to output_path,
+    creating all subfolders and an empty file of the same name for every
+    file.
 
-    Rückgabe: (Anzahl angelegter Ordner, Anzahl angelegter Dateien).
+    Returns: (number of folders created, number of files created).
     """
     dir_count = 0
     file_count = 0
@@ -52,32 +52,32 @@ def build_dummy_structure(input_path: Path, output_path: Path) -> tuple[int, int
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Erzeugt eine Dummy-Kopie einer Verzeichnisstruktur mit leeren Dateien.",
+        description="Creates a dummy copy of a directory structure with empty files.",
     )
-    parser.add_argument("input", type=Path, help="Quellverzeichnis, dessen Struktur kopiert wird")
-    parser.add_argument("output", type=Path, help="Zielverzeichnis für die Dummy-Struktur")
+    parser.add_argument("input", type=Path, help="Source directory whose structure is copied")
+    parser.add_argument("output", type=Path, help="Target directory for the dummy structure")
     args = parser.parse_args()
 
     input_path: Path = args.input.resolve()
     output_path: Path = args.output.resolve()
 
     if not input_path.is_dir():
-        print(f"[FEHLER] Input-Pfad existiert nicht oder ist kein Verzeichnis: {input_path}")
+        print(f"[ERROR] Input path doesn't exist or isn't a directory: {input_path}")
         return 1
 
     if output_path == input_path or str(output_path).startswith(str(input_path) + "\\") or \
             str(output_path).startswith(str(input_path) + "/"):
-        print("[FEHLER] Output-Pfad darf nicht innerhalb des Input-Pfads liegen.")
+        print("[ERROR] Output path must not be inside the input path.")
         return 1
 
     output_path.mkdir(parents=True, exist_ok=True)
 
-    print(f"Lese Struktur von: {input_path}")
-    print(f"Erzeuge Dummy-Struktur in: {output_path}\n")
+    print(f"Reading structure from: {input_path}")
+    print(f"Creating dummy structure in: {output_path}\n")
 
     dir_count, file_count = build_dummy_structure(input_path, output_path)
 
-    print(f"\nFertig: {dir_count} Ordner, {file_count} leere Dateien angelegt.")
+    print(f"\nDone: {dir_count} folders, {file_count} empty files created.")
     return 0
 
 
