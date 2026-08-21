@@ -103,7 +103,8 @@ Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
 ```json
 {
   "language": "de-DE",
-  "batch_size": 10
+  "batch_size": 10,
+  "selection_timeout": 8
 }
 ```
 
@@ -111,6 +112,7 @@ Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
 |---|---|---|
 | `language` | Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in dieser Sprache) | `--language` |
 | `batch_size` | Ordner, die pro Aufruf standardmäßig bearbeitet werden | `-n`, `--limit` |
+| `selection_timeout` | Sekunden, die bei der Treffer-Auswahl auf eine Eingabe gewartet wird, bevor automatisch Option 1 verwendet wird (`0` = unbegrenzt warten) | `--selection-timeout` |
 
 Die Datei kann direkt bearbeitet werden, um dauerhaft andere Standardwerte zu setzen. Kommandozeilenargumente haben immer Vorrang vor `config.json`.
 
@@ -174,6 +176,8 @@ Der Ordnername wird von Release-Tags bereinigt (`1080p`, `BluRay`, `x264`, Grupp
 Filme, die **selbst wie eine Jahreszahl heißen** (`1917`, `1984`, `2001: Odyssee im Weltraum`), werden korrekt behandelt: Eine Zahl am Anfang des Ordnernamens gilt als Titelbestandteil, nicht als Erscheinungsjahr.
 
 Findet keine Quelle etwas, kann die **IMDb-ID manuell eingegeben** werden (`tt1234567`). Auch dabei wird OMDb → TMDB → IMDB der Reihe nach befragt.
+
+Bei der Treffer-Auswahl zeigt ein Countdown die verbleibende Zeit an; erfolgt keine Eingabe, wird nach Ablauf automatisch **Option 1** (bester Treffer) übernommen. Standard: 8 Sekunden, einstellbar über `selection_timeout` in [`config.json`](#globale-konfiguration) bzw. `--selection-timeout` (`0` = unbegrenzt warten).
 
 ### Deutsche Titel
 
@@ -257,6 +261,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 | `--no-german-title` | Originaltitel statt deutschem Titel verwenden |
 | `--sleep SEK` | Pause zwischen API-Anfragen (Standard: 0.5) |
 | `--language SPRACHCODE` | Sprachcode für TMDB-Abfragen (Standard: `language` aus `config.json`, sonst `de-DE`) |
+| `--selection-timeout SEK` | Wartezeit bei der Treffer-Auswahl, danach Option 1 automatisch (Standard: `selection_timeout` aus `config.json`, sonst 8; `0` = unbegrenzt) |
 
 ### API-Keys
 

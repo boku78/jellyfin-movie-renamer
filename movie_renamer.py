@@ -151,11 +151,17 @@ DEFAULT_BATCH_SIZE = 10
 # dieser Sprache, siehe tmdb_search()/tmdb_lookup_by_imdb_id()).
 DEFAULT_LANGUAGE = "de-DE"
 
+# Zeit in Sekunden, die bei der Treffer-Auswahl auf eine Eingabe gewartet
+# wird, bevor automatisch Option 1 (bester Treffer) verwendet wird.
+# 0 (oder kleiner) schaltet den Timer aus und wartet unbegrenzt.
+DEFAULT_SELECTION_TIMEOUT = 8.0
+
 # Werte aus DEFAULT_CONFIG landen 1:1 in einer neu angelegten config.json
 # und dienen als Rückfallebene für fehlende/ungültige Einträge darin.
 DEFAULT_CONFIG: dict = {
     "language": DEFAULT_LANGUAGE,
     "batch_size": DEFAULT_BATCH_SIZE,
+    "selection_timeout": DEFAULT_SELECTION_TIMEOUT,
 }
 
 # Dateien mit diesen exakten Namen (ohne Endung) werden von Jellyfin per
@@ -1308,64 +1314,76 @@ def ask_manual_imdb_id(
 # Interaktive Auswahl
 # ---------------------------------------------------------------------------
 
-# Zeit, die bei der Treffer-Auswahl auf eine Eingabe gewartet wird, bevor
-# automatisch Option 1 (bester Treffer) verwendet wird.
-SELECTION_TIMEOUT_SECONDS = 8.0
-
-
 def input_with_timeout(prompt: str, timeout: float, default: str) -> str:
     """
-    Wie input(), bricht aber nach 'timeout' Sekunden ohne Eingabe ab und
-    liefert dann 'default' zurück.
+    Wie input(), zeigt dabei aber einen ablaufenden Countdown an ('prompt'
+    plus verbleibende Sekunden) und bricht nach 'timeout' Sekunden ohne
+    Eingabe ab - dann wird 'default' zurückgegeben.
 
-    Ist stdin keine echte Konsole (z.B. Pipe/Umleitung), macht ein Zeitlimit
-    keinen Sinn - dann wird ganz normal ohne Timeout gelesen. Funktioniert
-    plattformunabhängig: unter Windows über msvcrt, sonst über select() auf
-    sys.stdin.
+    'timeout' <= 0 schaltet den Countdown ab (unbegrenztes Warten wie bei
+    normalem input()). Ist stdin keine echte Konsole (z.B. Pipe/Umleitung
+    bei automatisierten Läufen), macht ein Zeitlimit ebenfalls keinen Sinn
+    und wird ignoriert.
+
+    Funktioniert plattformunabhängig: unter Windows über msvcrt, sonst über
+    select() auf sys.stdin.
     """
-    print(prompt, end="", flush=True)
-
-    if not sys.stdin.isatty():
+    if timeout <= 0 or not sys.stdin.isatty():
+        print(f"{prompt}: ", end="", flush=True)
         try:
             return input()
         except EOFError:
             return default
 
-    answer = _read_line_timeout_windows(timeout) if os.name == "nt" else _read_line_timeout_posix(timeout)
+    reader = _read_line_timeout_windows if os.name == "nt" else _read_line_timeout_posix
+    answer = reader(prompt, timeout)
 
     if answer is None:
-        print(f"\n  [TIMEOUT] Keine Eingabe innerhalb von {timeout:.0f}s - verwende '{default}'.")
+        print(f"\r  [TIMEOUT] Keine Eingabe innerhalb von {timeout:.0f}s - verwende '{default}'.{' ' * 20}")
         return default
     return answer
 
 
-def _read_line_timeout_posix(timeout: float) -> Optional[str]:
+def _read_line_timeout_posix(prompt: str, timeout: float) -> Optional[str]:
     import select
-    ready, _, _ = select.select([sys.stdin], [], [], timeout)
-    if not ready:
-        return None
-    return sys.stdin.readline().rstrip("\n")
+    end_time = time.monotonic() + timeout
+    while True:
+        remaining = end_time - time.monotonic()
+        if remaining <= 0:
+            return None
+        secs_left = max(1, round(remaining))
+        print(f"\r{prompt} (automatisch in {secs_left:>2}s): ", end="", flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], min(1.0, remaining))
+        if ready:
+            print()
+            return sys.stdin.readline().rstrip("\n")
+    return None
 
 
-def _read_line_timeout_windows(timeout: float) -> Optional[str]:
+def _read_line_timeout_windows(prompt: str, timeout: float) -> Optional[str]:
     import msvcrt
     end_time = time.monotonic() + timeout
     buffer = ""
-    while time.monotonic() < end_time:
+    last_drawn_secs: Optional[int] = None
+    while True:
+        remaining = end_time - time.monotonic()
+        if remaining <= 0:
+            return None
+        secs_left = max(1, round(remaining))
+        if secs_left != last_drawn_secs:
+            print(f"\r{prompt} (automatisch in {secs_left:>2}s): {buffer}", end="", flush=True)
+            last_drawn_secs = secs_left
         if msvcrt.kbhit():
             ch = msvcrt.getwche()
             if ch in ("\r", "\n"):
                 print()
                 return buffer
             if ch == "\x08":  # Backspace
-                if buffer:
-                    buffer = buffer[:-1]
-                    print(" \b", end="", flush=True)
+                buffer = buffer[:-1]
                 continue
             buffer += ch
         else:
             time.sleep(0.05)
-    return None
 
 
 def choose_candidate(
@@ -1375,6 +1393,7 @@ def choose_candidate(
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
     language: str = DEFAULT_LANGUAGE,
+    selection_timeout: float = DEFAULT_SELECTION_TIMEOUT,
 ) -> Optional[ImdbCandidate]:
     """Lässt den Nutzer (oder automatisch bei --yes) einen Treffer auswählen."""
     if not candidates:
@@ -1398,9 +1417,7 @@ def choose_candidate(
 
     while True:
         choice = input_with_timeout(
-            f"  Auswahl (Enter = 1, automatisch nach {SELECTION_TIMEOUT_SECONDS:.0f}s): ",
-            timeout=SELECTION_TIMEOUT_SECONDS,
-            default="1",
+            "  Auswahl (Enter = 1)", timeout=selection_timeout, default="1"
         ).strip()
         if choice == "":
             choice = "1"
@@ -1419,6 +1436,7 @@ def choose_candidate(
             return choose_candidate(
                 manual, new_candidates, auto_yes=False,
                 omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
+                selection_timeout=selection_timeout,
             )
         if choice.isdigit() and 1 <= int(choice) <= len(candidates[:8]):
             return candidates[int(choice) - 1]
@@ -1624,6 +1642,7 @@ def process_directory(
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
     language: str = DEFAULT_LANGUAGE,
+    selection_timeout: float = DEFAULT_SELECTION_TIMEOUT,
     script: Optional[ShellScriptWriter] = None,
     undo: Optional[UndoLog] = None,
 ) -> tuple[str, str, str]:
@@ -1662,7 +1681,9 @@ def process_directory(
         candidates.sort(key=lambda c: 0 if c.year == year else 1)
 
     chosen = choose_candidate(
-        old_name, candidates, auto_yes, omdb_key=omdb_key, tmdb_key=tmdb_key, language=language
+        old_name, candidates, auto_yes,
+        omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
+        selection_timeout=selection_timeout,
     )
     time.sleep(sleep_seconds)  # kleine Pause, um die APIs zu schonen
 
@@ -1823,6 +1844,7 @@ def process_directory(
 def parse_args(config: dict) -> argparse.Namespace:
     default_batch_size = config.get("batch_size", DEFAULT_BATCH_SIZE)
     default_language = config.get("language", DEFAULT_LANGUAGE)
+    default_selection_timeout = config.get("selection_timeout", DEFAULT_SELECTION_TIMEOUT)
 
     parser = argparse.ArgumentParser(
         prog="movie_renamer.py",
@@ -1868,10 +1890,12 @@ def parse_args(config: dict) -> argparse.Namespace:
             "  chmod 600 .config/*_api_key\n"
             "\n"
             "GLOBALE KONFIGURATION\n"
-            "  In .config/config.json lassen sich Standardwerte dauerhaft setzen,\n"
-            "  z.B. 'language' (TMDB-Sprachcode) und 'batch_size' (Ordner pro Lauf).\n"
+            "  In .config/config.json lassen sich Standardwerte dauerhaft setzen:\n"
+            "  'language' (TMDB-Sprachcode), 'batch_size' (Ordner pro Lauf) und\n"
+            "  'selection_timeout' (Sekunden bis zur automatischen Auswahl von Option 1).\n"
             "  Die Datei wird beim ersten Start automatisch mit Standardwerten angelegt.\n"
-            "  Kommandozeilenargumente (--language, -n/--limit) haben Vorrang.\n"
+            "  Kommandozeilenargumente (--language, -n/--limit, --selection-timeout)\n"
+            "  haben Vorrang.\n"
             "\n"
             "Ausfuehrliche Dokumentation: siehe README.md neben diesem Skript.\n"
         ),
@@ -1950,6 +1974,14 @@ def parse_args(config: dict) -> argparse.Namespace:
         help=(
             f"Sprachcode für TMDB-Abfragen, z.B. 'de-DE' oder 'en-US' "
             f"(Standard: {default_language}, aus config.json bzw. eingebauter Vorgabe)."
+        ),
+    )
+    grp_rename.add_argument(
+        "--selection-timeout", type=float, default=default_selection_timeout, metavar="SEK",
+        help=(
+            "Wartezeit auf eine Eingabe bei der Treffer-Auswahl, danach wird automatisch "
+            f"Option 1 verwendet (Standard: {default_selection_timeout:.0f}, aus config.json "
+            "bzw. eingebauter Vorgabe; 0 = unbegrenzt warten)."
         ),
     )
 
@@ -2054,6 +2086,10 @@ def main() -> None:
     # ---- Statusanzeige ----
     print(f"Verzeichnis      : {base_dir}")
     print(f"Sprache (TMDB)   : {args.language}")
+    timeout_info = (
+        f"{args.selection_timeout:.0f}s" if args.selection_timeout > 0 else "aus (unbegrenzt)"
+    )
+    print(f"Auswahl-Timeout  : {timeout_info}")
     print(f"Ordner insgesamt : {len(subdirs)}")
     print(f"Bereits erledigt : {done_count}")
     if skipped_count:
@@ -2122,6 +2158,7 @@ def main() -> None:
                 omdb_key=omdb_key,
                 tmdb_key=tmdb_key,
                 language=args.language,
+                selection_timeout=args.selection_timeout,
                 script=script,
                 undo=undo,
             )
