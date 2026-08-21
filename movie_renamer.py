@@ -349,8 +349,14 @@ def load_config(path: Path) -> dict:
 
     Existiert die Datei noch nicht, wird sie mit den Standardwerten neu
     angelegt, damit sie sich leicht auffindbar von Hand anpassen lässt
-    (z.B. 'language' oder 'batch_size'). Kommandozeilenargumente haben
-    weiterhin Vorrang vor der Konfigurationsdatei.
+    (z.B. 'language', 'batch_size' oder 'selection_timeout'). Kommen durch
+    ein Skript-Update neue Schlüssel hinzu, die in einer bereits
+    bestehenden Datei fehlen, werden sie automatisch ergänzt (bestehende
+    Werte bleiben dabei unangetastet) - so bleibt config.json immer
+    vollständig, ohne sie von Hand nachpflegen zu müssen.
+
+    Kommandozeilenargumente haben weiterhin Vorrang vor der
+    Konfigurationsdatei.
     """
     config = dict(DEFAULT_CONFIG)
 
@@ -367,10 +373,24 @@ def load_config(path: Path) -> dict:
 
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            config.update(loaded)
     except (OSError, json.JSONDecodeError) as exc:
         print(f"  [WARN] Konfigurationsdatei '{path}' nicht lesbar ({exc}). Verwende Standardwerte.")
+        return config
+
+    if not isinstance(loaded, dict):
+        return config
+
+    config.update(loaded)
+
+    missing_keys = [key for key in DEFAULT_CONFIG if key not in loaded]
+    if missing_keys:
+        try:
+            path.write_text(
+                json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            print(f"  [INFO] Konfigurationsdatei um neue Standardwerte ergänzt: {', '.join(missing_keys)}")
+        except OSError as exc:
+            print(f"  [WARN] Konnte Konfigurationsdatei '{path}' nicht aktualisieren: {exc}")
 
     return config
 
