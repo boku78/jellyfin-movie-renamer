@@ -212,6 +212,22 @@ Die Auflösung wird nur ergänzt, wenn mehrere Videodateien im selben Ordner lie
 
 Die Liste lässt sich im Skript unter `EDITION_PATTERNS` erweitern; die Reihenfolge dort entscheidet bei Mehrdeutigkeit.
 
+### Silent-Run (`--fully-automatic`)
+
+Für unbeaufsichtigte Läufe (z. B. per Cron) wartet `--fully-automatic` **nie** auf Eingaben – bei jedem Ordner wird sofort automatisch der erste Suchtreffer übernommen (entspricht `--yes`, aber ohne dass die Trefferliste überhaupt angezeigt wird). Beim Start erscheint dazu ein deutlich sichtbarer Warnblock.
+
+> ⚠️ **Das kann zu falschen Zuordnungen führen**, insbesondere bei mehrdeutigen Titeln (Remakes, Serien mit ähnlichem Namen, generische Titel wie `1917` oder `1984`). Vor dem produktiven Einsatz erst per Dry-Run (ohne `--apply`) kontrollieren, was das Skript tun würde.
+
+Die Stapelgröße (`-n`/`--limit` bzw. `batch_size` aus `config.json`) gilt dabei **unverändert weiter** – auch im Silent-Run wird pro Aufruf nur die konfigurierte Anzahl Ordner verarbeitet.
+
+```bash
+# Vorher unbedingt per Dry-Run pruefen, was passieren wuerde:
+python3 movie_renamer.py -d /mnt/nas/filme --fully-automatic
+
+# Erst danach unbeaufsichtigt anwenden, z.B. per Cron:
+python3 movie_renamer.py -d /mnt/nas/filme --apply --fully-automatic -n 20
+```
+
 ### Untertitel aus `sub`-Ordnern
 
 Unterordner namens `sub`, `subs`, `subtitle`, `subtitles` oder `untertitel` werden aufgelöst: Die Dateien wandern in den Filmordner und bekommen den Filmnamen samt erkanntem Sprach- und Flag-Suffix.
@@ -249,6 +265,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 | `-d`, `--directory PFAD` | Verzeichnis mit den Filmordnern (Standard: aktuelles Verzeichnis) |
 | `--apply` | Änderungen wirklich durchführen. Ohne diesen Schalter: Dry-Run |
 | `--yes` | Immer den besten Treffer automatisch übernehmen, keine Rückfragen |
+| `--fully-automatic` | Silent-Run: nie auf Eingaben warten (impliziert `--yes`), mit deutlicher Warnung beim Start – siehe [Silent-Run](#silent-run---fully-automatic) |
 | `--status` | Nur den Fortschritt anzeigen und beenden |
 | `--version` | Version anzeigen |
 | `-h`, `--help` | Hilfe mit allen Optionen und Beispielen |

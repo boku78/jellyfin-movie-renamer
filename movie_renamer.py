@@ -2000,6 +2000,15 @@ def parse_args(config: dict) -> argparse.Namespace:
         help="Immer den besten Treffer automatisch uebernehmen, keine Rueckfragen (Vorsicht!).",
     )
     grp_basic.add_argument(
+        "--fully-automatic", action="store_true",
+        help=(
+            "Silent-Run: nie auf Benutzereingaben warten, immer automatisch den besten "
+            "Treffer verwenden (impliziert --yes). ACHTUNG: kann zu falschen Zuordnungen "
+            "fuehren - beim Start erscheint ein deutlicher Warnhinweis. Die Stapelgroesse "
+            "(-n/--limit bzw. batch_size aus config.json) gilt unveraendert weiter."
+        ),
+    )
+    grp_basic.add_argument(
         "--status", action="store_true",
         help="Nur den aktuellen Fortschritt anzeigen und beenden.",
     )
@@ -2212,6 +2221,8 @@ def main() -> None:
 
     script = ShellScriptWriter(args.script_out)
 
+    auto_yes = args.yes or args.fully_automatic
+
     print(f"\nLauf-Nummer      : {run_number}")
     print(f"Startzeit        : {time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"Modus            : {'ANWENDEN (--apply)' if args.apply else 'DRY-RUN (nichts wird verändert)'}")
@@ -2220,6 +2231,19 @@ def main() -> None:
         print(f"Bash-Skript      : {args.script_out}")
     if undo.enabled:
         print(f"Undo-Protokoll   : {undo_path}")
+
+    if args.fully_automatic:
+        print("\n" + "!" * 70)
+        print("!! WARNUNG: --fully-automatic aktiv (Silent-Run)")
+        print("!!")
+        print("!! Es wird NIE auf Benutzereingaben gewartet - bei jedem Ordner wird")
+        print("!! automatisch der erste Suchtreffer uebernommen, auch bei mehrdeutigen")
+        print("!! oder unsicheren Treffern (z.B. gleichnamige Filme/Remakes/Serien).")
+        print("!! Das kann zu FALSCHEN Zuordnungen fuehren! Pruefe das Ergebnis danach")
+        print("!! unbedingt, oder nutze vorher einen Dry-Run (ohne --apply) zur Kontrolle.")
+        print("!!")
+        print(f"!! Die Stapelgroesse gilt weiterhin: {len(batch)} von {len(pending)} offenen Ordnern.")
+        print("!" * 70)
 
     processed = 0
     results = {"done": 0, "skipped": 0, "error": 0}
@@ -2230,7 +2254,7 @@ def main() -> None:
             status, new_name, imdb_id = process_directory(
                 movie_dir,
                 apply=args.apply,
-                auto_yes=args.yes,
+                auto_yes=auto_yes,
                 sleep_seconds=args.sleep,
                 kodi_cleanup=not args.no_kodi_cleanup,
                 german_title=not args.no_german_title,
