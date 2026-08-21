@@ -18,7 +18,7 @@ Projektstruktur (alles in sich geschlossen, nichts im Home-Verzeichnis):
     movie_rename/
         movie_renamer.py    dieses Skript
         README.md           ausführliche Dokumentation
-        .config/            API-Keys und Fortschritt (state.json)
+        .config/            API-Keys, Konfiguration (config.json) und Fortschritt (state.json)
         undo/               Undo-Protokolle, ein Bash-Skript pro Lauf
 
 Ausführliche Dokumentation, Einrichtung der API-Keys und Beispiele stehen in
@@ -100,9 +100,10 @@ SUBTITLE_FLAG_HINTS = {
 #     movie_rename/
 #     |-- movie_renamer.py
 #     |-- README.md
-#     |-- .config/          API-Keys und Fortschritt (state.json)
+#     |-- .config/          API-Keys, Konfiguration und Fortschritt
 #     |   |-- omdb_api_key
 #     |   |-- tmdb_api_key
+#     |   |-- config.json   globale Einstellungen (Sprache, Stapelgroesse, ...)
 #     |   \-- state.json
 #     \-- undo/             Undo-Protokolle, ein Bash-Skript pro Lauf
 #
@@ -140,8 +141,22 @@ DEFAULT_STATE_FILE = CONFIG_DIR / "state.json"
 # Verzeichnis, in dem die Undo-Protokolle (Bash-Skripte) abgelegt werden.
 DEFAULT_UNDO_DIR = UNDO_DIR
 
+# Globale Konfigurationsdatei (siehe load_config()).
+DEFAULT_CONFIG_FILE = CONFIG_DIR / "config.json"
+
 # Anzahl der Ordner, die pro Aufruf maximal bearbeitet werden.
 DEFAULT_BATCH_SIZE = 10
+
+# Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in
+# dieser Sprache, siehe tmdb_search()/tmdb_lookup_by_imdb_id()).
+DEFAULT_LANGUAGE = "de-DE"
+
+# Werte aus DEFAULT_CONFIG landen 1:1 in einer neu angelegten config.json
+# und dienen als Rückfallebene für fehlende/ungültige Einträge darin.
+DEFAULT_CONFIG: dict = {
+    "language": DEFAULT_LANGUAGE,
+    "batch_size": DEFAULT_BATCH_SIZE,
+}
 
 # Dateien mit diesen exakten Namen (ohne Endung) werden von Jellyfin per
 # festem Namen erkannt und sollten NICHT umbenannt werden.
@@ -315,6 +330,43 @@ def load_api_key(
         print(f"  [WARN] Angegebene Key-Datei existiert nicht: {explicit_file}")
 
     return None
+
+
+# ---------------------------------------------------------------------------
+# Globale Konfiguration (Sprache, Stapelgröße, ...)
+# ---------------------------------------------------------------------------
+
+def load_config(path: Path) -> dict:
+    """
+    Lädt die globale Konfiguration aus 'path' (JSON) und ergänzt fehlende
+    Einträge mit den Standardwerten aus DEFAULT_CONFIG.
+
+    Existiert die Datei noch nicht, wird sie mit den Standardwerten neu
+    angelegt, damit sie sich leicht auffindbar von Hand anpassen lässt
+    (z.B. 'language' oder 'batch_size'). Kommandozeilenargumente haben
+    weiterhin Vorrang vor der Konfigurationsdatei.
+    """
+    config = dict(DEFAULT_CONFIG)
+
+    if not path.is_file():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            print(f"  [INFO] Neue Konfigurationsdatei angelegt: {path}")
+        except OSError as exc:
+            print(f"  [WARN] Konnte Konfigurationsdatei '{path}' nicht anlegen: {exc}")
+        return config
+
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            config.update(loaded)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"  [WARN] Konfigurationsdatei '{path}' nicht lesbar ({exc}). Verwende Standardwerte.")
+
+    return config
 
 
 # ---------------------------------------------------------------------------
@@ -910,12 +962,17 @@ def omdb_search(
 
 
 def tmdb_search(
-    query: str, api_key: str, year: Optional[str] = None, timeout: float = 10.0
+    query: str,
+    api_key: str,
+    year: Optional[str] = None,
+    timeout: float = 10.0,
+    language: str = DEFAULT_LANGUAGE,
 ) -> list[ImdbCandidate]:
     """
-    Titelsuche über die TMDB API (https://www.themoviedb.org). Da mit
-    language=de-DE abgefragt wird, liefert TMDB - sofern vorhanden - bereits
-    den deutschen Anzeigetitel direkt mit, ohne dass zusätzlich die
+    Titelsuche über die TMDB API (https://www.themoviedb.org). Da mit dem
+    gewünschten Sprachcode (siehe 'language', Standard/config.json: 'de-DE')
+    abgefragt wird, liefert TMDB - sofern vorhanden - bereits den
+    Anzeigetitel in dieser Sprache direkt mit, ohne dass zusätzlich die
     IMDB-Seite gescraped werden muss.
 
     Die zurückgegebenen Kandidaten haben zunächst KEINE imdb_id (leerer
@@ -925,7 +982,7 @@ def tmdb_search(
     if not query:
         return []
 
-    params = {"api_key": api_key, "query": query, "language": "de-DE"}
+    params = {"api_key": api_key, "query": query, "language": language}
     if year:
         params["year"] = year
 
@@ -977,7 +1034,10 @@ def tmdb_resolve_imdb_id(tmdb_id: str, api_key: str, timeout: float = 10.0) -> O
 
 
 def tmdb_lookup_by_imdb_id(
-    imdb_id: str, api_key: str, timeout: float = 10.0
+    imdb_id: str,
+    api_key: str,
+    timeout: float = 10.0,
+    language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """
     Sucht einen Film direkt über eine bekannte IMDb-ID via TMDBs 'find'-
@@ -987,7 +1047,7 @@ def tmdb_lookup_by_imdb_id(
     try:
         resp = SESSION.get(
             f"https://api.themoviedb.org/3/find/{imdb_id}",
-            params={"api_key": api_key, "external_source": "imdb_id", "language": "de-DE"},
+            params={"api_key": api_key, "external_source": "imdb_id", "language": language},
             timeout=timeout,
         )
         resp.raise_for_status()
@@ -1018,6 +1078,7 @@ def gather_candidates(
     year: Optional[str],
     omdb_key: Optional[str],
     tmdb_key: Optional[str],
+    language: str = DEFAULT_LANGUAGE,
 ) -> list[ImdbCandidate]:
     """
     Sucht nacheinander bei mehreren Quellen und nimmt die erste, die
@@ -1031,17 +1092,17 @@ def gather_candidates(
     if not query:
         return []
 
-    # (Beschriftung, Suchfunktion, Key) - in gewünschter Reihenfolge
-    sources: list[tuple[str, object, Optional[str]]] = [
-        ("OMDb", omdb_search, omdb_key),
-        ("TMDB", tmdb_search, tmdb_key),
+    # (Beschriftung, Suchfunktion, Key, zusätzliche Keyword-Argumente)
+    sources: list[tuple[str, object, Optional[str], dict]] = [
+        ("OMDb", omdb_search, omdb_key, {}),
+        ("TMDB", tmdb_search, tmdb_key, {"language": language}),
     ]
 
-    for label, search_fn, key in sources:
+    for label, search_fn, key, extra_kwargs in sources:
         if not key:
             continue
         for use_year in ([year, None] if year else [None]):
-            results = search_fn(query, key, use_year)  # type: ignore[operator]
+            results = search_fn(query, key, use_year, **extra_kwargs)  # type: ignore[operator]
             if results:
                 hint = "" if use_year else " ohne Jahresfilter"
                 print(f"  ({len(results)} Treffer über {label}{hint})")
@@ -1096,6 +1157,7 @@ def fetch_imdb_by_id(
     timeout: float = 10.0,
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """
     Lädt Titel/Jahr zu einer manuell eingegebenen IMDb-ID.
@@ -1123,7 +1185,7 @@ def fetch_imdb_by_id(
         print("  [WARN] OMDb-Lookup ohne Ergebnis, versuche nächste Quelle ...")
 
     if tmdb_key:
-        candidate = tmdb_lookup_by_imdb_id(imdb_id, tmdb_key, timeout=timeout)
+        candidate = tmdb_lookup_by_imdb_id(imdb_id, tmdb_key, timeout=timeout, language=language)
         if candidate is not None:
             return candidate
         print("  [WARN] TMDB-Lookup ohne Ergebnis, versuche IMDB-Seite als Fallback ...")
@@ -1218,7 +1280,9 @@ def omdb_lookup_by_id(
 
 
 def ask_manual_imdb_id(
-    omdb_key: Optional[str] = None, tmdb_key: Optional[str] = None
+    omdb_key: Optional[str] = None,
+    tmdb_key: Optional[str] = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """Fragt interaktiv nach einer manuell einzugebenden IMDb-ID und lädt deren Daten."""
     while True:
@@ -1228,7 +1292,7 @@ def ask_manual_imdb_id(
         ).strip()
         if not raw:
             return None
-        candidate = fetch_imdb_by_id(raw, omdb_key=omdb_key, tmdb_key=tmdb_key)
+        candidate = fetch_imdb_by_id(raw, omdb_key=omdb_key, tmdb_key=tmdb_key, language=language)
         if candidate is not None:
             year_str = candidate.year or "????"
             print(f"  -> Gefunden: {candidate.title} ({year_str}) - {candidate.imdb_id}")
@@ -1250,6 +1314,7 @@ def choose_candidate(
     auto_yes: bool,
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> Optional[ImdbCandidate]:
     """Lässt den Nutzer (oder automatisch bei --yes) einen Treffer auswählen."""
     if not candidates:
@@ -1257,7 +1322,7 @@ def choose_candidate(
         if auto_yes:
             # Im automatischen Modus keine interaktive Rückfrage.
             return None
-        return ask_manual_imdb_id(omdb_key=omdb_key, tmdb_key=tmdb_key)
+        return ask_manual_imdb_id(omdb_key=omdb_key, tmdb_key=tmdb_key, language=language)
 
     if auto_yes:
         return candidates[0]
@@ -1276,7 +1341,9 @@ def choose_candidate(
         if choice == "":
             choice = "1"
         if choice.lower() == "m":
-            manual_candidate = ask_manual_imdb_id(omdb_key=omdb_key, tmdb_key=tmdb_key)
+            manual_candidate = ask_manual_imdb_id(
+                omdb_key=omdb_key, tmdb_key=tmdb_key, language=language
+            )
             if manual_candidate is not None:
                 return manual_candidate
             continue
@@ -1284,9 +1351,10 @@ def choose_candidate(
             manual = input("  Alternative Suchanfrage (leer = überspringen): ").strip()
             if not manual:
                 return None
-            new_candidates = gather_candidates(manual, None, omdb_key, tmdb_key)
+            new_candidates = gather_candidates(manual, None, omdb_key, tmdb_key, language=language)
             return choose_candidate(
-                manual, new_candidates, auto_yes=False, omdb_key=omdb_key, tmdb_key=tmdb_key
+                manual, new_candidates, auto_yes=False,
+                omdb_key=omdb_key, tmdb_key=tmdb_key, language=language,
             )
         if choice.isdigit() and 1 <= int(choice) <= len(candidates[:8]):
             return candidates[int(choice) - 1]
@@ -1491,6 +1559,7 @@ def process_directory(
     german_title: bool,
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
+    language: str = DEFAULT_LANGUAGE,
     script: Optional[ShellScriptWriter] = None,
     undo: Optional[UndoLog] = None,
 ) -> tuple[str, str, str]:
@@ -1521,14 +1590,16 @@ def process_directory(
 
     # Reihenfolge: OMDb -> TMDB -> IMDB-Suggestion-API (erste Quelle mit
     # Treffern gewinnt), erst danach ggf. manuelle IMDb-ID-Eingabe.
-    candidates = gather_candidates(query, year, omdb_key, tmdb_key)
+    candidates = gather_candidates(query, year, omdb_key, tmdb_key, language=language)
 
     # Falls ein Jahr im Ordnernamen erkannt wurde, Treffer mit passendem Jahr
     # nach vorne sortieren (bessere Trefferqualität bei Remakes etc.).
     if year:
         candidates.sort(key=lambda c: 0 if c.year == year else 1)
 
-    chosen = choose_candidate(old_name, candidates, auto_yes, omdb_key=omdb_key, tmdb_key=tmdb_key)
+    chosen = choose_candidate(
+        old_name, candidates, auto_yes, omdb_key=omdb_key, tmdb_key=tmdb_key, language=language
+    )
     time.sleep(sleep_seconds)  # kleine Pause, um die APIs zu schonen
 
     if chosen is None:
@@ -1685,7 +1756,10 @@ def process_directory(
 # CLI
 # ---------------------------------------------------------------------------
 
-def parse_args() -> argparse.Namespace:
+def parse_args(config: dict) -> argparse.Namespace:
+    default_batch_size = config.get("batch_size", DEFAULT_BATCH_SIZE)
+    default_language = config.get("language", DEFAULT_LANGUAGE)
+
     parser = argparse.ArgumentParser(
         prog="movie_renamer.py",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1729,6 +1803,12 @@ def parse_args() -> argparse.Namespace:
             "  echo 'DEIN_TMDB_KEY' > .config/tmdb_api_key\n"
             "  chmod 600 .config/*_api_key\n"
             "\n"
+            "GLOBALE KONFIGURATION\n"
+            "  In .config/config.json lassen sich Standardwerte dauerhaft setzen,\n"
+            "  z.B. 'language' (TMDB-Sprachcode) und 'batch_size' (Ordner pro Lauf).\n"
+            "  Die Datei wird beim ersten Start automatisch mit Standardwerten angelegt.\n"
+            "  Kommandozeilenargumente (--language, -n/--limit) haben Vorrang.\n"
+            "\n"
             "Ausfuehrliche Dokumentation: siehe README.md neben diesem Skript.\n"
         ),
     )
@@ -1764,8 +1844,11 @@ def parse_args() -> argparse.Namespace:
         "naechsten Aufruf dort weiter. Fortschritt wird nur mit --apply gespeichert.",
     )
     grp_batch.add_argument(
-        "-n", "--limit", type=int, default=DEFAULT_BATCH_SIZE, metavar="ANZAHL",
-        help=f"Ordner pro Aufruf (Standard: {DEFAULT_BATCH_SIZE}; 0 = alle auf einmal).",
+        "-n", "--limit", type=int, default=default_batch_size, metavar="ANZAHL",
+        help=(
+            f"Ordner pro Aufruf (Standard: {default_batch_size}, aus config.json "
+            "bzw. eingebauter Vorgabe; 0 = alle auf einmal)."
+        ),
     )
     grp_batch.add_argument(
         "--state-file", type=Path, default=DEFAULT_STATE_FILE, metavar="DATEI",
@@ -1797,6 +1880,13 @@ def parse_args() -> argparse.Namespace:
     grp_rename.add_argument(
         "--sleep", type=float, default=0.5, metavar="SEK",
         help="Pause zwischen den API-Anfragen in Sekunden (Standard: 0.5).",
+    )
+    grp_rename.add_argument(
+        "--language", type=str, default=default_language, metavar="SPRACHCODE",
+        help=(
+            f"Sprachcode für TMDB-Abfragen, z.B. 'de-DE' oder 'en-US' "
+            f"(Standard: {default_language}, aus config.json bzw. eingebauter Vorgabe)."
+        ),
     )
 
     # ---------------- API-Keys ----------------
@@ -1861,8 +1951,9 @@ def ensure_project_dirs() -> None:
 
 
 def main() -> None:
-    args = parse_args()
     ensure_project_dirs()
+    config = load_config(DEFAULT_CONFIG_FILE)
+    args = parse_args(config)
     base_dir: Path = args.directory.resolve()
 
     if not base_dir.is_dir():
@@ -1898,6 +1989,7 @@ def main() -> None:
 
     # ---- Statusanzeige ----
     print(f"Verzeichnis      : {base_dir}")
+    print(f"Sprache (TMDB)   : {args.language}")
     print(f"Ordner insgesamt : {len(subdirs)}")
     print(f"Bereits erledigt : {done_count}")
     if skipped_count:
@@ -1965,6 +2057,7 @@ def main() -> None:
                 german_title=not args.no_german_title,
                 omdb_key=omdb_key,
                 tmdb_key=tmdb_key,
+                language=args.language,
                 script=script,
                 undo=undo,
             )

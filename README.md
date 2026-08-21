@@ -22,6 +22,7 @@ Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]
 
 - [Installation](#installation)
 - [Schnellstart](#schnellstart)
+- [Globale Konfiguration](#globale-konfiguration)
 - [API-Keys einrichten](#api-keys-einrichten)
 - [Funktionsumfang](#funktionsumfang)
 - [Alle Optionen](#alle-optionen)
@@ -55,9 +56,10 @@ Alle Daten liegen im Projektverzeichnis – nichts wird im Home-Verzeichnis abge
 movie_rename/
 ├── movie_renamer.py      Das Skript
 ├── README.md             Diese Datei
-├── .config/              API-Keys und Fortschritt
+├── .config/              API-Keys, Konfiguration und Fortschritt
 │   ├── omdb_api_key
 │   ├── tmdb_api_key
+│   ├── config.json       globale Einstellungen (Sprache, Stapelgröße, ...)
 │   └── state.json
 └── undo/                 Undo-Protokolle, ein Bash-Skript pro Lauf
     ├── undo_lauf-0001_2026-05-14_20-31-07.sh
@@ -91,6 +93,36 @@ Eine vollständige Optionsübersicht mit Beispielen liefert:
 ```bash
 python3 movie_renamer.py --help
 ```
+
+---
+
+## Globale Konfiguration
+
+Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
+
+```json
+{
+  "language": "de-DE",
+  "batch_size": 10
+}
+```
+
+| Schlüssel | Bedeutung | Entspricht CLI-Option |
+|---|---|---|
+| `language` | Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in dieser Sprache) | `--language` |
+| `batch_size` | Ordner, die pro Aufruf standardmäßig bearbeitet werden | `-n`, `--limit` |
+
+Die Datei kann direkt bearbeitet werden, um dauerhaft andere Standardwerte zu setzen. Kommandozeilenargumente haben immer Vorrang vor `config.json`.
+
+```bash
+# Dauerhaft auf Originaltitel (Englisch) umstellen
+sed -i 's/"de-DE"/"en-US"/' .config/config.json
+
+# Einmalig für einen Lauf überschreiben, ohne config.json zu ändern
+python3 movie_renamer.py -d /mnt/nas/filme --language en-US -n 25
+```
+
+> `language` steuert nur die TMDB-Abfrage. Die separate Bevorzugung deutscher Titel bei OMDb-/IMDB-Treffern (siehe [Deutsche Titel](#deutsche-titel)) läuft unabhängig davon und wird mit `--no-german-title` abgeschaltet.
 
 ---
 
@@ -145,7 +177,7 @@ Findet keine Quelle etwas, kann die **IMDb-ID manuell eingegeben** werden (`tt12
 
 ### Deutsche Titel
 
-TMDB-Treffer werden direkt mit `language=de-DE` abgefragt und liefern den deutschen Titel ohne Zusatzaufwand. Bei OMDb- und IMDB-Treffern wird die IMDB-Titelseite mit deutschem `Accept-Language`-Header nachgeladen. Gibt es keinen deutschen Titel, wird der Originaltitel verwendet.
+TMDB-Treffer werden direkt mit dem konfigurierten Sprachcode (Standard `language=de-DE`, siehe [Globale Konfiguration](#globale-konfiguration) bzw. `--language`) abgefragt und liefern den Titel in dieser Sprache ohne Zusatzaufwand. Bei OMDb- und IMDB-Treffern wird zusätzlich die IMDB-Titelseite mit deutschem `Accept-Language`-Header nachgeladen. Gibt es keinen deutschen Titel, wird der Originaltitel verwendet.
 
 Abschaltbar mit `--no-german-title`.
 
@@ -211,7 +243,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 
 | Option | Bedeutung |
 |---|---|
-| `-n`, `--limit ANZAHL` | Ordner pro Aufruf (Standard: 10; `0` = alle) |
+| `-n`, `--limit ANZAHL` | Ordner pro Aufruf (Standard: `batch_size` aus `config.json`, sonst 10; `0` = alle) |
 | `--state-file DATEI` | Datei für den Fortschritt (Standard: `.config/state.json`) |
 | `--reset-state` | Fortschritt für dieses Verzeichnis verwerfen |
 | `--ignore-state` | Fortschritt für einen Lauf ignorieren, ohne ihn zu löschen |
@@ -224,6 +256,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 | `--no-kodi-cleanup` | Kodi-Restordner nicht löschen |
 | `--no-german-title` | Originaltitel statt deutschem Titel verwenden |
 | `--sleep SEK` | Pause zwischen API-Anfragen (Standard: 0.5) |
+| `--language SPRACHCODE` | Sprachcode für TMDB-Abfragen (Standard: `language` aus `config.json`, sonst `de-DE`) |
 
 ### API-Keys
 
@@ -246,7 +279,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 
 ## Stapelverarbeitung und Fortschritt
 
-Pro Aufruf werden standardmäßig **10 Ordner** bearbeitet. Der Fortschritt landet in `.config/state.json` – nach jedem einzelnen Film gespeichert, also absturz- und abbruchsicher.
+Pro Aufruf werden standardmäßig **10 Ordner** bearbeitet (einstellbar über `batch_size` in [`.config/config.json`](#globale-konfiguration) oder `-n`/`--limit`). Der Fortschritt landet in `.config/state.json` – nach jedem einzelnen Film gespeichert, also absturz- und abbruchsicher.
 
 ```
 Lauf 1:  12 offen  →  10 bearbeitet  →  "Noch offen: 2 Ordner"
