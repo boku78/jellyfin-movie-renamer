@@ -2,6 +2,8 @@
 
 Benennt Filmordner und -dateien nach dem [Jellyfin-Namensschema](https://jellyfin.org/docs/general/server/media/movies) um. Die Filmdaten werden bei **OMDb**, **TMDB** und **IMDB** gesucht (in dieser Reihenfolge), deutsche Titel werden bevorzugt.
 
+> **Plex/Kodi:** Die Basis `Titel (Jahr)` scrapen auch Plex und Kodi problemlos. Das zusätzliche `[imdbid-ttXXXXXXX]`-Tag ist aber **Jellyfin-spezifisch** – Plex erwartet stattdessen `{imdb-ttXXXXXXX}` (geschweifte Klammern), Kodi nutzt dafür gar kein Dateinamens-Tag, sondern eine `.nfo`-Datei. Für Plex oder Kodi ist dieses Skript also nur bedingt bzw. gar nicht direkt geeignet.
+
 ```
 Vorher                                    Nachher
 ──────────────────────────────────────    ─────────────────────────────────────────────────
@@ -112,7 +114,8 @@ Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
 {
   "language": "de-DE",
   "batch_size": 10,
-  "selection_timeout": 8
+  "selection_timeout": 8,
+  "delete_kodi_leftovers": false
 }
 ```
 
@@ -121,6 +124,7 @@ Beim ersten Start legt das Skript `.config/config.json` mit Standardwerten an:
 | `language` | Sprachcode für TMDB-Abfragen (liefert bei Treffer direkt den Titel in dieser Sprache) | `--language` |
 | `batch_size` | Ordner, die pro Aufruf standardmäßig bearbeitet werden | `-n`, `--limit` |
 | `selection_timeout` | Sekunden, die bei der Treffer-Auswahl auf eine Eingabe gewartet wird, bevor automatisch Option 1 verwendet wird (`0` = unbegrenzt warten) | `--selection-timeout` |
+| `delete_kodi_leftovers` | Ob alte Kodi/XBMC-Restordner gelöscht werden dürfen (`true`/`"yes"` zum Aktivieren; Standard: aus, da nicht wiederherstellbar) | `--delete-kodi-leftovers` |
 
 Die Datei kann direkt bearbeitet werden, um dauerhaft andere Standardwerte zu setzen. Kommandozeilenargumente haben immer Vorrang vor `config.json`.
 
@@ -242,11 +246,11 @@ Erkannt werden die Sprachen de, en, fr, es, it, nl, pt, ru, ja, tr, pl sowie die
 
 ### Kodi-Altlasten entfernen
 
-Ordner aus alten Kodi/XBMC-Installationen werden gelöscht: `extrathumbs`, `extrafanart`, `extraart`, `.actors`, `actors`, `.thumbs`, `metadata`, `.metadata`, `@eaDir` (Synology-Cache).
+Optional können Ordner aus alten Kodi/XBMC-Installationen gelöscht werden: `extrathumbs`, `extrafanart`, `extraart`, `.actors`, `actors`, `.thumbs`, `metadata`, `.metadata`, `@eaDir` (Synology-Cache).
 
-Abschaltbar mit `--no-kodi-cleanup`. Erweiterbar über `KODI_LEFTOVER_DIR_NAMES` im Skript.
+**Standardmäßig ausgeschaltet** (sicherer Default). Aktivierbar über `"delete_kodi_leftovers": true` (oder `"yes"`) in [`config.json`](#globale-konfiguration) bzw. `--delete-kodi-leftovers`; mit `--no-delete-kodi-leftovers` lässt sich das wieder gezielt für einen einzelnen Lauf abschalten. Erweiterbar über `KODI_LEFTOVER_DIR_NAMES` im Skript.
 
-> ⚠️ Gelöschte Ordner sind **nicht wiederherstellbar** – auch nicht über das Undo-Protokoll. Wer unsicher ist, fährt die ersten Läufe mit `--no-kodi-cleanup`.
+> ⚠️ Gelöschte Ordner sind **nicht wiederherstellbar** – auch nicht über das Undo-Protokoll. Erst mit einem Dry-Run (ohne `--apply`) prüfen, welche Ordner betroffen wären.
 
 ### Unangetastet bleiben
 
@@ -284,7 +288,7 @@ Ausnahme: `movie.jpg` bleibt als Poster erhalten, `movie.avi` wird als Videodate
 
 | Option | Bedeutung |
 |---|---|
-| `--no-kodi-cleanup` | Kodi-Restordner nicht löschen |
+| `--delete-kodi-leftovers` / `--no-delete-kodi-leftovers` | Kodi-Restordner löschen bzw. nicht löschen (Standard: `delete_kodi_leftovers` aus `config.json`, sonst aus) |
 | `--no-german-title` | Originaltitel statt deutschem Titel verwenden |
 | `--sleep SEK` | Pause zwischen API-Anfragen (Standard: 0.5) |
 | `--language SPRACHCODE` | Sprachcode für TMDB-Abfragen (Standard: `language` aus `config.json`, sonst `de-DE`) |

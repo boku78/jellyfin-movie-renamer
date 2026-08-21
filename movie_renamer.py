@@ -156,12 +156,20 @@ DEFAULT_LANGUAGE = "de-DE"
 # 0 (oder kleiner) schaltet den Timer aus und wartet unbegrenzt.
 DEFAULT_SELECTION_TIMEOUT = 8.0
 
+# Ob alte Kodi/XBMC-Restordner (extrathumbs, extrafanart, ...) gelöscht
+# werden dürfen. Bewusst standardmäßig AUS (sicherer Default) - gelöschte
+# Ordner sind nicht wiederherstellbar, auch nicht über das Undo-Protokoll.
+# Muss explizit in config.json auf true/yes gesetzt (oder per CLI-Flag
+# aktiviert) werden, damit tatsächlich gelöscht wird.
+DEFAULT_DELETE_KODI_LEFTOVERS = False
+
 # Werte aus DEFAULT_CONFIG landen 1:1 in einer neu angelegten config.json
 # und dienen als Rückfallebene für fehlende/ungültige Einträge darin.
 DEFAULT_CONFIG: dict = {
     "language": DEFAULT_LANGUAGE,
     "batch_size": DEFAULT_BATCH_SIZE,
     "selection_timeout": DEFAULT_SELECTION_TIMEOUT,
+    "delete_kodi_leftovers": DEFAULT_DELETE_KODI_LEFTOVERS,
 }
 
 # Dateien mit diesen exakten Namen (ohne Endung) werden von Jellyfin per
@@ -341,6 +349,24 @@ def load_api_key(
 # ---------------------------------------------------------------------------
 # Globale Konfiguration (Sprache, Stapelgröße, ...)
 # ---------------------------------------------------------------------------
+
+def config_bool(value, default: bool = False) -> bool:
+    """
+    Interpretiert einen config.json-Wert tolerant als Bool: True sowie die
+    Strings 'true'/'yes' (Gross-/Kleinschreibung egal) gelten als aktiviert,
+    False sowie 'false'/'no' als deaktiviert. Alles andere (fehlender Wert,
+    unbekannter String, ...) liefert 'default'.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("true", "yes"):
+            return True
+        if normalized in ("false", "no"):
+            return False
+    return default
+
 
 def load_config(path: Path) -> dict:
     """
@@ -1924,6 +1950,9 @@ def parse_args(config: dict) -> argparse.Namespace:
     default_batch_size = config.get("batch_size", DEFAULT_BATCH_SIZE)
     default_language = config.get("language", DEFAULT_LANGUAGE)
     default_selection_timeout = config.get("selection_timeout", DEFAULT_SELECTION_TIMEOUT)
+    default_delete_kodi_leftovers = config_bool(
+        config.get("delete_kodi_leftovers"), DEFAULT_DELETE_KODI_LEFTOVERS
+    )
 
     parser = argparse.ArgumentParser(
         prog="movie_renamer.py",
@@ -1970,11 +1999,13 @@ def parse_args(config: dict) -> argparse.Namespace:
             "\n"
             "GLOBALE KONFIGURATION\n"
             "  In .config/config.json lassen sich Standardwerte dauerhaft setzen:\n"
-            "  'language' (TMDB-Sprachcode), 'batch_size' (Ordner pro Lauf) und\n"
-            "  'selection_timeout' (Sekunden bis zur automatischen Auswahl von Option 1).\n"
+            "  'language' (TMDB-Sprachcode), 'batch_size' (Ordner pro Lauf),\n"
+            "  'selection_timeout' (Sekunden bis zur automatischen Auswahl von Option 1)\n"
+            "  und 'delete_kodi_leftovers' (true/yes zum Loeschen alter Kodi-Restordner,\n"
+            "  Standard: aus - false/no).\n"
             "  Die Datei wird beim ersten Start automatisch mit Standardwerten angelegt.\n"
-            "  Kommandozeilenargumente (--language, -n/--limit, --selection-timeout)\n"
-            "  haben Vorrang.\n"
+            "  Kommandozeilenargumente (--language, -n/--limit, --selection-timeout,\n"
+            "  --delete-kodi-leftovers) haben Vorrang.\n"
             "\n"
             "Ausfuehrliche Dokumentation: siehe README.md neben diesem Skript.\n"
         ),
@@ -2046,8 +2077,15 @@ def parse_args(config: dict) -> argparse.Namespace:
     # ---------------- Umbenennung ----------------
     grp_rename = parser.add_argument_group("Verhalten beim Umbenennen")
     grp_rename.add_argument(
-        "--no-kodi-cleanup", action="store_true",
-        help="Alte Kodi/XBMC-Ordner (extrathumbs, extrafanart, ...) NICHT loeschen.",
+        "--delete-kodi-leftovers",
+        action=argparse.BooleanOptionalAction, default=default_delete_kodi_leftovers,
+        help=(
+            "Alte Kodi/XBMC-Ordner (extrathumbs, extrafanart, ...) loeschen. "
+            f"Standard: {'ja' if default_delete_kodi_leftovers else 'nein'}, aus "
+            "config.json ('delete_kodi_leftovers': true/yes) bzw. eingebauter Vorgabe "
+            "(sicherheitshalber AUS). Gelöschte Ordner sind nicht wiederherstellbar. "
+            "Mit --no-delete-kodi-leftovers explizit deaktivieren."
+        ),
     )
     grp_rename.add_argument(
         "--no-german-title", action="store_true",
@@ -2256,7 +2294,7 @@ def main() -> None:
                 apply=args.apply,
                 auto_yes=auto_yes,
                 sleep_seconds=args.sleep,
-                kodi_cleanup=not args.no_kodi_cleanup,
+                kodi_cleanup=args.delete_kodi_leftovers,
                 german_title=not args.no_german_title,
                 omdb_key=omdb_key,
                 tmdb_key=tmdb_key,
