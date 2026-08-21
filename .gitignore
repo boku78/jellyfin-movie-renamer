@@ -1,8 +1,9 @@
-# API-Keys und Fortschritt - enthalten Zugangsdaten bzw. lokalen Zustand
-.config/
+# API-Keys und Fortschritt - enthalten Zugangsdaten bzw. lokalen Zustand.
+# .config/config.json ist bewusst NICHT ausgeschlossen: enthaelt keine
+# Geheimnisse und darf versioniert werden.
 *_api_key
 *_api_key.txt
-state.json
+.config/state.json
 
 # Undo-Protokolle sind lauf- und rechnerspezifisch
 undo/
