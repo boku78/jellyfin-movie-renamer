@@ -1308,6 +1308,66 @@ def ask_manual_imdb_id(
 # Interaktive Auswahl
 # ---------------------------------------------------------------------------
 
+# Zeit, die bei der Treffer-Auswahl auf eine Eingabe gewartet wird, bevor
+# automatisch Option 1 (bester Treffer) verwendet wird.
+SELECTION_TIMEOUT_SECONDS = 8.0
+
+
+def input_with_timeout(prompt: str, timeout: float, default: str) -> str:
+    """
+    Wie input(), bricht aber nach 'timeout' Sekunden ohne Eingabe ab und
+    liefert dann 'default' zurück.
+
+    Ist stdin keine echte Konsole (z.B. Pipe/Umleitung), macht ein Zeitlimit
+    keinen Sinn - dann wird ganz normal ohne Timeout gelesen. Funktioniert
+    plattformunabhängig: unter Windows über msvcrt, sonst über select() auf
+    sys.stdin.
+    """
+    print(prompt, end="", flush=True)
+
+    if not sys.stdin.isatty():
+        try:
+            return input()
+        except EOFError:
+            return default
+
+    answer = _read_line_timeout_windows(timeout) if os.name == "nt" else _read_line_timeout_posix(timeout)
+
+    if answer is None:
+        print(f"\n  [TIMEOUT] Keine Eingabe innerhalb von {timeout:.0f}s - verwende '{default}'.")
+        return default
+    return answer
+
+
+def _read_line_timeout_posix(timeout: float) -> Optional[str]:
+    import select
+    ready, _, _ = select.select([sys.stdin], [], [], timeout)
+    if not ready:
+        return None
+    return sys.stdin.readline().rstrip("\n")
+
+
+def _read_line_timeout_windows(timeout: float) -> Optional[str]:
+    import msvcrt
+    end_time = time.monotonic() + timeout
+    buffer = ""
+    while time.monotonic() < end_time:
+        if msvcrt.kbhit():
+            ch = msvcrt.getwche()
+            if ch in ("\r", "\n"):
+                print()
+                return buffer
+            if ch == "\x08":  # Backspace
+                if buffer:
+                    buffer = buffer[:-1]
+                    print(" \b", end="", flush=True)
+                continue
+            buffer += ch
+        else:
+            time.sleep(0.05)
+    return None
+
+
 def choose_candidate(
     dirname: str,
     candidates: list[ImdbCandidate],
@@ -1337,7 +1397,11 @@ def choose_candidate(
     print("    [m] IMDb-ID manuell eingeben")
 
     while True:
-        choice = input("  Auswahl (Enter = 1): ").strip()
+        choice = input_with_timeout(
+            f"  Auswahl (Enter = 1, automatisch nach {SELECTION_TIMEOUT_SECONDS:.0f}s): ",
+            timeout=SELECTION_TIMEOUT_SECONDS,
+            default="1",
+        ).strip()
         if choice == "":
             choice = "1"
         if choice.lower() == "m":
