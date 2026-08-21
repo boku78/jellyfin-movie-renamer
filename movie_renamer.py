@@ -37,6 +37,7 @@ Required packages:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -51,7 +52,7 @@ from typing import Optional
 
 import requests
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -135,9 +136,16 @@ TMDB_KEY_FILES = [
     Path(".tmdb_api_key"),
 ]
 
-# State file: remembers which folders have already been processed, so a
-# repeated run continues where it last left off.
-DEFAULT_STATE_FILE = CONFIG_DIR / "state.json"
+# State files: remember which folders have already been processed, so a
+# repeated run continues where it last left off. Each base directory
+# gets its own file under STATE_DIR (see state_file_for_directory()), so
+# progress from different libraries never mixes in a single shared file.
+STATE_DIR = CONFIG_DIR / "state"
+
+# Location of the old (pre-1.6.0) single shared state file, kept only so
+# existing progress can be migrated into the new per-directory files -
+# see migrate_legacy_state().
+LEGACY_STATE_FILE = CONFIG_DIR / "state.json"
 
 # Directory where the undo logs (bash scripts) are stored.
 DEFAULT_UNDO_DIR = UNDO_DIR
@@ -426,22 +434,75 @@ def load_config(path: Path) -> dict:
 # State store: remember already-processed folders
 # ---------------------------------------------------------------------------
 
+def state_file_for_directory(directory: Path) -> Path:
+    """
+    Computes the default state file for a given movie directory. Each
+    directory gets its own file under STATE_DIR, named after its last
+    path segment plus a short hash of its full resolved path - the hash
+    keeps the name unique (and filesystem-safe) even for two different
+    directories that happen to share the same final segment, e.g.
+    '/mnt/nas1/movies' and '/mnt/nas2/movies'.
+    """
+    resolved = directory.resolve()
+    digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:12]
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", resolved.name).strip("_") or "root"
+    return STATE_DIR / f"{safe_name}-{digest}.json"
+
+
+def migrate_legacy_state(new_path: Path, directory: Path) -> None:
+    """
+    One-time migration: before version 1.6.0 all directories shared a
+    single '.config/state.json' file with a 'libraries' entry per
+    directory. If the new per-directory file doesn't exist yet but the
+    old shared file has an entry for this exact directory, copy its
+    'done'/'skipped' data into the new file, so existing progress isn't
+    lost when upgrading. The run counter starts fresh, since each
+    directory now counts its runs independently.
+    """
+    if new_path.is_file() or not LEGACY_STATE_FILE.is_file():
+        return
+    try:
+        legacy_data = json.loads(LEGACY_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(legacy_data, dict):
+        return
+
+    entry = legacy_data.get("libraries", {}).get(str(directory.resolve()))
+    if not entry:
+        return
+
+    migrated = {
+        "directory": str(directory.resolve()),
+        "run_counter": 0,
+        "done": entry.get("done", {}),
+        "skipped": entry.get("skipped", {}),
+    }
+    try:
+        new_path.parent.mkdir(parents=True, exist_ok=True)
+        new_path.write_text(
+            json.dumps(migrated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        print(f"  [INFO] Migrated existing progress from legacy state.json to: {new_path}")
+    except OSError as exc:
+        print(f"  [WARN] Could not migrate legacy state to '{new_path}': {exc}")
+
+
 class StateStore:
     """
-    Remembers, per base directory, which movie folders have already been
-    processed, and counts the runs. This lets the script be worked
-    through in multiple passes (e.g. 10 folders at a time), continuing
-    exactly where it left off on the next call.
+    Remembers which movie folders in ONE base directory have already been
+    processed, and counts the runs for that directory. This lets the
+    script be worked through in multiple passes (e.g. 10 folders at a
+    time), continuing exactly where it left off on the next call.
 
-    Stored as JSON:
+    Each base directory gets its own state file (see
+    state_file_for_directory()), so progress from different libraries
+    never mixes in a single shared file. Stored as JSON:
         {
+          "directory": "/mnt/nas/movies",
           "run_counter": 3,
-          "libraries": {
-            "/mnt/nas/movies": {
-              "done":    {"Old folder name": {...}},
-              "skipped": {"Other folder":    {...}}
-            }
-          }
+          "done":    {"Old folder name": {...}},
+          "skipped": {"Other folder":    {...}}
         }
 
     'done' = successfully renamed, won't be touched again.
@@ -451,8 +512,10 @@ class StateStore:
 
     def __init__(self, path: Path, library: Path) -> None:
         self.path = path
-        self.library = str(library)
-        self.data: dict = {"run_counter": 0, "libraries": {}}
+        self.library = str(library.resolve())
+        self.data: dict = {
+            "directory": self.library, "run_counter": 0, "done": {}, "skipped": {},
+        }
         self._load()
 
     def _load(self) -> None:
@@ -461,17 +524,12 @@ class StateStore:
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                self.data.setdefault("run_counter", 0)
                 self.data.update(loaded)
-                self.data.setdefault("libraries", {})
+                self.data.setdefault("done", {})
+                self.data.setdefault("skipped", {})
         except (OSError, json.JSONDecodeError) as exc:
             print(f"[WARN] State file '{self.path}' unreadable ({exc}).")
             print("       Continuing with an empty state.")
-
-    @property
-    def _lib(self) -> dict:
-        libs = self.data.setdefault("libraries", {})
-        return libs.setdefault(self.library, {"done": {}, "skipped": {}})
 
     def next_run_number(self) -> int:
         """Increments the run counter and returns the new number."""
@@ -479,10 +537,10 @@ class StateStore:
         return self.data["run_counter"]
 
     def is_done(self, dirname: str) -> bool:
-        return dirname in self._lib.get("done", {})
+        return dirname in self.data.get("done", {})
 
     def is_skipped(self, dirname: str) -> bool:
-        return dirname in self._lib.get("skipped", {})
+        return dirname in self.data.get("skipped", {})
 
     def mark_done(self, old_name: str, new_name: str, run: int, imdb_id: str = "") -> None:
         entry = {
@@ -491,7 +549,7 @@ class StateStore:
             "run": run,
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
-        done = self._lib.setdefault("done", {})
+        done = self.data.setdefault("done", {})
         done[old_name] = entry
         # IMPORTANT: also record it under the NEW name. After renaming,
         # the folder shows up under the new name on the next run and
@@ -499,11 +557,11 @@ class StateStore:
         if new_name and new_name != old_name:
             done[new_name] = dict(entry, renamed_from=old_name)
         # Clean up if the folder was previously marked as skipped.
-        self._lib.get("skipped", {}).pop(old_name, None)
-        self._lib.get("skipped", {}).pop(new_name, None)
+        self.data.get("skipped", {}).pop(old_name, None)
+        self.data.get("skipped", {}).pop(new_name, None)
 
     def mark_skipped(self, old_name: str, reason: str, run: int) -> None:
-        self._lib.setdefault("skipped", {})[old_name] = {
+        self.data.setdefault("skipped", {})[old_name] = {
             "reason": reason,
             "run": run,
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -511,9 +569,9 @@ class StateStore:
 
     def stats(self) -> tuple[int, int]:
         # Don't double-count alias entries (under the new folder name).
-        done = self._lib.get("done", {})
+        done = self.data.get("done", {})
         unique_done = sum(1 for v in done.values() if "renamed_from" not in v)
-        return unique_done, len(self._lib.get("skipped", {}))
+        return unique_done, len(self.data.get("skipped", {}))
 
     def save(self) -> None:
         try:
@@ -526,7 +584,8 @@ class StateStore:
 
     def reset_library(self) -> None:
         """Forgets the progress for the current base directory."""
-        self.data.setdefault("libraries", {})[self.library] = {"done": {}, "skipped": {}}
+        self.data["done"] = {}
+        self.data["skipped"] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -2064,8 +2123,11 @@ def parse_args(config: dict) -> argparse.Namespace:
         ),
     )
     grp_batch.add_argument(
-        "--state-file", type=Path, default=DEFAULT_STATE_FILE, metavar="FILE",
-        help=f"File for the progress state (default: {DEFAULT_STATE_FILE}).",
+        "--state-file", type=Path, default=None, metavar="FILE",
+        help=(
+            "File for the progress state (default: one file per directory, "
+            f"auto-generated under {STATE_DIR}/ - see -d/--directory)."
+        ),
     )
     grp_batch.add_argument(
         "--reset-state", action="store_true",
@@ -2167,11 +2229,11 @@ def parse_args(config: dict) -> argparse.Namespace:
 
 def ensure_project_dirs() -> None:
     """
-    Creates the project subdirectories '.config' and 'undo' if they don't
-    exist yet. This way the script works right after unpacking, without
-    the structure having to be created by hand.
+    Creates the project subdirectories '.config', '.config/state', and
+    'undo' if they don't exist yet. This way the script works right
+    after unpacking, without the structure having to be created by hand.
     """
-    for directory in (CONFIG_DIR, UNDO_DIR):
+    for directory in (CONFIG_DIR, STATE_DIR, UNDO_DIR):
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -2188,7 +2250,13 @@ def main() -> None:
         print(f"[ERROR] '{base_dir}' is not a valid directory.")
         sys.exit(1)
 
-    state = StateStore(args.state_file, base_dir)
+    state_file = args.state_file
+    if state_file is None:
+        state_file = state_file_for_directory(base_dir)
+        migrate_legacy_state(state_file, base_dir)
+    args.state_file = state_file
+
+    state = StateStore(state_file, base_dir)
 
     if args.reset_state:
         state.reset_library()

@@ -4,6 +4,7 @@
 *_api_key
 *_api_key.txt
 .config/state.json
+.config/state/
 
 # Undo logs are run- and machine-specific
 undo/

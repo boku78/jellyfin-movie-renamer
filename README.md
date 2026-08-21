@@ -70,7 +70,9 @@ movie_rename/
 │   ├── omdb_api_key
 │   ├── tmdb_api_key
 │   ├── config.json        global settings (language, batch size, ...)
-│   └── state.json
+│   └── state/             one progress file per movie directory
+│       ├── movies-3f9a2b1c4d5e.json
+│       └── archive-81291a3725c7.json
 └── undo/                  undo logs, one bash script per run
     ├── undo_run-0001_2026-05-14_20-31-07.sh
     └── undo_run-0002_2026-05-14_21-07-33.sh
@@ -279,7 +281,7 @@ Exception: `movie.jpg` stays as the poster, `movie.avi` gets renamed as a video 
 | Option | Meaning |
 |---|---|
 | `-n`, `--limit COUNT` | Folders per run (default: `batch_size` from `config.json`, otherwise 10; `0` = all) |
-| `--state-file FILE` | File for the progress state (default: `.config/state.json`) |
+| `--state-file FILE` | File for the progress state (default: one auto-generated file per directory under `.config/state/`) |
 | `--reset-state` | Discard the progress for this directory |
 | `--ignore-state` | Ignore the progress for one run, without deleting it |
 | `--skip-failed` | Don't retry previously unsuccessful folders |
@@ -315,7 +317,7 @@ Exception: `movie.jpg` stays as the poster, `movie.avi` gets renamed as a video 
 
 ## Batch processing and progress
 
-By default, **10 folders** are processed per run (configurable via `batch_size` in [`.config/config.json`](#global-configuration) or `-n`/`--limit`). Progress goes into `.config/state.json` - saved after every single movie, so it's crash- and interrupt-safe.
+By default, **10 folders** are processed per run (configurable via `batch_size` in [`.config/config.json`](#global-configuration) or `-n`/`--limit`). Progress is saved after every single movie, so it's crash- and interrupt-safe.
 
 ```
 Run 1:  12 open  →  10 processed  →  "Still open: 2 folders"
@@ -327,7 +329,11 @@ Finished movies are recorded under both the old **and** new folder name, so they
 
 **No progress is saved in a dry run**, so a preview can be repeated as often as needed.
 
-Progress is tracked separately per base directory; multiple libraries therefore don't interfere with each other.
+### One state file per directory
+
+Each directory passed via `-d`/`--directory` gets its **own** state file under `.config/state/`, named after its last path segment plus a short hash of the full path (e.g. `movies-3f9a2b1c4d5e.json`) - so different libraries never share progress or interfere with each other. Override the location for a single run with `--state-file`.
+
+> **Upgrading from an older version:** versions before 1.6.0 kept a single shared `.config/state.json` with one entry per directory. The first run against a given directory after upgrading automatically migrates that directory's existing `done`/`skipped` entries into its new per-directory file (`[INFO] Migrated existing progress from legacy state.json to: ...`); nothing needs to be done by hand.
 
 ---
 
