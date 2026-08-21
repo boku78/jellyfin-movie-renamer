@@ -22,7 +22,7 @@ Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]
 
 Gefällt dir das Skript? Über einen Kaffee freue ich mich:
 
-[![Buy Me A Coffee](https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png)](https://buymeacoffee.com/boku78)
+<a href="https://www.buymeacoffee.com/boku78" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-blue.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
 ---
 
