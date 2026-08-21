@@ -18,6 +18,14 @@ Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]
 
 ---
 
+## Unterstützung
+
+Gefällt dir das Skript? Über einen Kaffee freue ich mich:
+
+[![Buy Me A Coffee](https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png)](https://buymeacoffee.com/boku78)
+
+---
+
 ## Inhalt
 
 - [Installation](#installation)
@@ -30,7 +38,6 @@ Blade.Runner.Directors.Cut.1982.German/   Blade Runner (1982) [imdbid-tt0083658]
 - [Undo – Änderungen rückgängig machen](#undo--änderungen-rückgängig-machen)
 - [NAS per CIFS einbinden (WSL/Ubuntu)](#nas-per-cifs-einbinden-wslubuntu)
 - [Fehlerbehebung](#fehlerbehebung)
-- [Unterstützung](#unterstützung)
 
 ---
 
@@ -420,9 +427,3 @@ CIFS-Freigaben sind case-insensitiv wie Windows. Falls das auftritt, hilft ein Z
 ## Lizenz und Haftung
 
 Das Skript verändert Dateien und Ordner. Trotz Dry-Run-Standard, Vorschau und Undo-Protokoll gilt: **Vor dem ersten `--apply` ein Backup anlegen** oder zunächst an einer Kopie testen.
-
----
-
-## Unterstützung
-
-Gefällt dir das Skript? Über einen Kaffee freue ich mich: [buymeacoffee.com/boku78](https://buymeacoffee.com/boku78)
