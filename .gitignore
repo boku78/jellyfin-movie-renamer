@@ -1,0 +1,19 @@
+# API-Keys und Fortschritt - enthalten Zugangsdaten bzw. lokalen Zustand
+.config/
+*_api_key
+*_api_key.txt
+state.json
+
+# Undo-Protokolle sind lauf- und rechnerspezifisch
+undo/
+undo_lauf-*.sh
+undo_lauf*
+
+# Mit --script-out erzeugte Aktionsskripte
+plan.sh
+
+__pycache__/
+*.pyc
+
+# Ignore own rename-Bash-Script
+umbenennen.sh
