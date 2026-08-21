@@ -1727,11 +1727,26 @@ def process_directory(
         chosen.imdb_id = resolved_id
 
     # 2) Deutschen Titel bevorzugen, falls vorhanden. TMDB-Treffer wurden
-    # bereits mit language=de-DE abgefragt und liefern den Titel meist schon
-    # auf Deutsch - hier daher keine zusätzliche IMDB-Seite scrapen.
+    # bereits mit dem konfigurierten Sprachcode abgefragt und liefern den
+    # Titel bei vorhandener Übersetzung meist schon auf Deutsch - hier daher
+    # keine zusätzliche Abfrage nötig.
+    #
+    # Bei allen anderen Quellen (OMDb, IMDB-Suggestion) wird der deutsche
+    # Titel bevorzugt über die TMDB-API nachgeladen (sofern ein TMDB-Key
+    # vorhanden ist). Das direkte Scrapen der IMDB-Seite (get_german_title)
+    # dient nur noch als letzter Rückfall ohne TMDB-Key, da IMDB
+    # automatisierte Anfragen mittlerweile zuverlässig blockiert
+    # (Status 202 ohne Inhalt statt der erwarteten Seite).
     if german_title and chosen.source != "tmdb":
-        de_title = get_german_title(chosen.imdb_id)
-        time.sleep(sleep_seconds)
+        de_title: Optional[str] = None
+        if tmdb_key:
+            tmdb_hit = tmdb_lookup_by_imdb_id(chosen.imdb_id, tmdb_key, language=DEFAULT_LANGUAGE)
+            time.sleep(sleep_seconds)
+            if tmdb_hit and tmdb_hit.title:
+                de_title = tmdb_hit.title
+        if not de_title:
+            de_title = get_german_title(chosen.imdb_id)
+            time.sleep(sleep_seconds)
         if de_title:
             if de_title != chosen.title:
                 print(f"  Deutscher Titel gefunden: '{de_title}' (Original: '{chosen.title}')")
