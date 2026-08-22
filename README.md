@@ -117,7 +117,8 @@ On first run the script creates `.config/config.json` with default values:
   "language": "de-DE",
   "batch_size": 10,
   "selection_timeout": 8,
-  "delete_kodi_leftovers": false
+  "delete_kodi_leftovers": false,
+  "delete_release_junk": false
 }
 ```
 
@@ -127,6 +128,7 @@ On first run the script creates `.config/config.json` with default values:
 | `batch_size` | Folders processed per run by default | `-n`, `--limit` |
 | `selection_timeout` | Seconds to wait for input during match selection before automatically using option 1 (`0` = wait indefinitely) | `--selection-timeout` |
 | `delete_kodi_leftovers` | Whether old Kodi/XBMC leftover folders may be deleted (`true`/`"yes"` to enable; default: off, since it's not reversible) | `--delete-kodi-leftovers` |
+| `delete_release_junk` | Whether scene/P2P-release junk (`proof`/`sample`/`screens`/`screenshots` folders, `.nfo` files) may be deleted (`true`/`"yes"` to enable; default: off, since it's not reversible) | `--delete-release-junk` |
 
 The file can be edited directly to permanently set different defaults. Command-line arguments always take precedence over `config.json`.
 
@@ -254,6 +256,14 @@ Folders from old Kodi/XBMC installations can optionally be deleted: `extrathumbs
 
 > ⚠️ Deleted folders are **not recoverable** - not even via the undo log. Run a dry run (without `--apply`) first to check which folders would be affected.
 
+### Removing scene/P2P-release junk
+
+Folders directly inside a movie folder can optionally be deleted: `proof`, `sample`, `screens`, `screenshots` (case-insensitive), plus any `.nfo` file.
+
+**Off by default** (safe default). Enable it via `"delete_release_junk": true` (or `"yes"`) in [`config.json`](#global-configuration) or `--delete-release-junk`; use `--no-delete-release-junk` to explicitly turn it back off for a single run. Extendable via `RELEASE_JUNK_DIR_NAMES` in the script.
+
+> ⚠️ Deleted files/folders are **not recoverable** - not even via the undo log. Run a dry run (without `--apply`) first to check what would be affected.
+
 ### Left untouched
 
 Files with fixed Jellyfin names: `poster`, `folder`, `cover`, `backdrop`, `fanart`, `banner`, `logo`, `landscape`, `thumb`, `theme`, `disc`, `clearart`, among others, as well as `trailer` and `sample`. Extras subfolders (`trailers/`, `behind the scenes/`, ...) are also left unchanged.
@@ -291,6 +301,7 @@ Exception: `movie.jpg` stays as the poster, `movie.avi` gets renamed as a video 
 | Option | Meaning |
 |---|---|
 | `--delete-kodi-leftovers` / `--no-delete-kodi-leftovers` | Delete or don't delete Kodi leftover folders (default: `delete_kodi_leftovers` from `config.json`, otherwise off) |
+| `--delete-release-junk` / `--no-delete-release-junk` | Delete or don't delete scene/P2P-release junk (proof/sample/screens folders, `.nfo` files) (default: `delete_release_junk` from `config.json`, otherwise off) |
 | `--no-german-title` | Use the original title instead of the German title |
 | `--sleep SEC` | Pause between API requests (default: 0.5) |
 | `--language LANGCODE` | Language code for TMDB queries (default: `language` from `config.json`, otherwise `de-DE`) |

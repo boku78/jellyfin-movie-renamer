@@ -2,5 +2,6 @@
   "language": "de-DE",
   "batch_size": 10,
   "selection_timeout": 8,
-  "delete_kodi_leftovers": false
+  "delete_kodi_leftovers": false,
+  "delete_release_junk": false
 }

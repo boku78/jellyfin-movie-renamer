@@ -52,7 +52,7 @@ from typing import Optional
 
 import requests
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -172,6 +172,12 @@ DEFAULT_SELECTION_TIMEOUT = 8.0
 # for deletion to actually happen.
 DEFAULT_DELETE_KODI_LEFTOVERS = False
 
+# Whether scene-release junk (proof/sample/screens folders, .nfo files)
+# may be deleted. Same reasoning as DEFAULT_DELETE_KODI_LEFTOVERS:
+# deliberately OFF by default, since deleted files/folders cannot be
+# restored - not even via the undo log.
+DEFAULT_DELETE_RELEASE_JUNK = False
+
 # Values from DEFAULT_CONFIG go 1:1 into a newly created config.json and
 # serve as a fallback for missing/invalid entries in it.
 DEFAULT_CONFIG: dict = {
@@ -179,6 +185,7 @@ DEFAULT_CONFIG: dict = {
     "batch_size": DEFAULT_BATCH_SIZE,
     "selection_timeout": DEFAULT_SELECTION_TIMEOUT,
     "delete_kodi_leftovers": DEFAULT_DELETE_KODI_LEFTOVERS,
+    "delete_release_junk": DEFAULT_DELETE_RELEASE_JUNK,
 }
 
 # Files with these exact names (without extension) are recognized by
@@ -213,6 +220,14 @@ KODI_LEFTOVER_DIR_NAMES = {
     ".metadata",
     "@eadir",       # Synology NAS thumbnail cache
 }
+
+# Common scene/P2P-release junk directly inside a movie folder: 'proof'
+# and 'screens'/'screenshots' hold screenshot collections proving
+# release quality, 'sample' holds a small preview clip - none of it is
+# needed by Jellyfin. Names are compared case-insensitively. '.nfo'
+# files (release info text) are handled separately, by extension, in
+# remove_release_junk().
+RELEASE_JUNK_DIR_NAMES = {"proof", "sample", "screens", "screenshots"}
 
 # Scene/release tags removed while cleaning up the folder name
 NOISE_PATTERN = re.compile(
@@ -637,8 +652,8 @@ class UndoLog:
         if self.enabled:
             self.entries.append(f"mkdir -p -- {self.q(path)}")
 
-    def record_deleted_dir(self, path: Path) -> None:
-        """Deleted folders with content cannot be restored."""
+    def record_deleted_path(self, path: Path) -> None:
+        """Deleted files/folders with content cannot be restored."""
         if self.enabled:
             self.notes.append(str(path))
 
@@ -741,6 +756,10 @@ class ShellScriptWriter:
     def rm_dir(self, path: Path) -> None:
         if self.enabled:
             self.lines.append(f"rm -rf -- {self.q(path)}")
+
+    def rm_file(self, path: Path) -> None:
+        if self.enabled:
+            self.lines.append(f"rm -f -- {self.q(path)}")
 
     def rmdir_if_empty(self, path: Path) -> None:
         if self.enabled:
@@ -886,9 +905,52 @@ def remove_kodi_leftover_dirs(
                     shutil.rmtree(entry)
                     print(f"      -> deleted: '{entry.name}/'")
                     if undo is not None:
-                        undo.record_deleted_dir(entry)
+                        undo.record_deleted_path(entry)
                 except OSError as exc:
                     print(f"      [ERROR] Could not delete '{entry.name}/': {exc}")
+
+    return removed
+
+
+def remove_release_junk(
+    movie_dir: Path,
+    apply: bool,
+    script: Optional["ShellScriptWriter"] = None,
+    undo: Optional["UndoLog"] = None,
+) -> list[Path]:
+    """
+    Removes common scene/P2P-release junk directly inside a movie
+    folder: 'proof'/'sample'/'screens'/'screenshots' subfolders (see
+    RELEASE_JUNK_DIR_NAMES) and any '.nfo' files. Returns the list of
+    (planned/removed) paths. In dry-run mode nothing is deleted, only
+    shown.
+    """
+    removed: list[Path] = []
+    if not movie_dir.is_dir():
+        return removed
+
+    for entry in sorted(movie_dir.iterdir()):
+        is_junk_dir = entry.is_dir() and entry.name.lower() in RELEASE_JUNK_DIR_NAMES
+        is_nfo_file = entry.is_file() and entry.suffix.lower() == ".nfo"
+        if not (is_junk_dir or is_nfo_file):
+            continue
+
+        removed.append(entry)
+        display_name = f"{entry.name}/" if is_junk_dir else entry.name
+        kind = "folder" if is_junk_dir else "file"
+        print(f"    Release junk {kind} found: '{display_name}'"
+              + ("" if apply else "  [DRY-RUN, will not be deleted]"))
+        if script is not None and script.enabled:
+            script.comment(f"Remove release junk: {display_name}")
+            script.rm_dir(entry) if is_junk_dir else script.rm_file(entry)
+        if apply:
+            try:
+                shutil.rmtree(entry) if is_junk_dir else entry.unlink()
+                print(f"      -> deleted: '{display_name}'")
+                if undo is not None:
+                    undo.record_deleted_path(entry)
+            except OSError as exc:
+                print(f"      [ERROR] Could not delete '{display_name}': {exc}")
 
     return removed
 
@@ -1784,6 +1846,7 @@ def process_directory(
     auto_yes: bool,
     sleep_seconds: float,
     kodi_cleanup: bool,
+    release_junk_cleanup: bool,
     german_title: bool,
     omdb_key: Optional[str] = None,
     tmdb_key: Optional[str] = None,
@@ -1813,6 +1876,10 @@ def process_directory(
     # 1) Remove old Kodi/XBMC leftover folders (extrathumbs, extrafanart, ...)
     if kodi_cleanup:
         remove_kodi_leftover_dirs(movie_dir, apply=apply, script=script, undo=undo)
+
+    # 1b) Remove scene/P2P-release junk (proof/sample/screens folders, .nfo files)
+    if release_junk_cleanup:
+        remove_release_junk(movie_dir, apply=apply, script=script, undo=undo)
 
     # Folders that already exactly match the target scheme are used
     # directly - with no (repeated, potentially differing) search at
@@ -2018,6 +2085,9 @@ def parse_args(config: dict) -> argparse.Namespace:
     default_delete_kodi_leftovers = config_bool(
         config.get("delete_kodi_leftovers"), DEFAULT_DELETE_KODI_LEFTOVERS
     )
+    default_delete_release_junk = config_bool(
+        config.get("delete_release_junk"), DEFAULT_DELETE_RELEASE_JUNK
+    )
 
     parser = argparse.ArgumentParser(
         prog="movie_renamer.py",
@@ -2066,11 +2136,12 @@ def parse_args(config: dict) -> argparse.Namespace:
             "  Default values can be set permanently in .config/config.json:\n"
             "  'language' (TMDB language code), 'batch_size' (folders per run),\n"
             "  'selection_timeout' (seconds until option 1 is auto-selected),\n"
-            "  and 'delete_kodi_leftovers' (true/yes to delete old Kodi leftover\n"
-            "  folders, default: off - false/no).\n"
+            "  'delete_kodi_leftovers' (true/yes to delete old Kodi leftover folders),\n"
+            "  and 'delete_release_junk' (true/yes to delete proof/sample/screens\n"
+            "  folders and .nfo files) - both default: off - false/no.\n"
             "  The file is created automatically with default values on first run.\n"
             "  Command-line arguments (--language, -n/--limit, --selection-timeout,\n"
-            "  --delete-kodi-leftovers) take precedence.\n"
+            "  --delete-kodi-leftovers, --delete-release-junk) take precedence.\n"
             "\n"
             "Detailed documentation: see README.md next to this script.\n"
         ),
@@ -2153,6 +2224,18 @@ def parse_args(config: dict) -> argparse.Namespace:
             "config.json ('delete_kodi_leftovers': true/yes) or the built-in "
             "default (off, for safety). Deleted folders cannot be restored. "
             "Use --no-delete-kodi-leftovers to explicitly disable it."
+        ),
+    )
+    grp_rename.add_argument(
+        "--delete-release-junk",
+        action=argparse.BooleanOptionalAction, default=default_delete_release_junk,
+        help=(
+            "Delete scene/P2P-release junk directly inside a movie folder: "
+            "'proof'/'sample'/'screens'/'screenshots' folders and any '.nfo' files. "
+            f"Default: {'yes' if default_delete_release_junk else 'no'}, from "
+            "config.json ('delete_release_junk': true/yes) or the built-in "
+            "default (off, for safety). Deleted files/folders cannot be restored. "
+            "Use --no-delete-release-junk to explicitly disable it."
         ),
     )
     grp_rename.add_argument(
@@ -2369,6 +2452,7 @@ def main() -> None:
                 auto_yes=auto_yes,
                 sleep_seconds=args.sleep,
                 kodi_cleanup=args.delete_kodi_leftovers,
+                release_junk_cleanup=args.delete_release_junk,
                 german_title=not args.no_german_title,
                 omdb_key=omdb_key,
                 tmdb_key=tmdb_key,
