@@ -100,7 +100,7 @@ from renamer_common import (
     state_file_for_directory,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -507,12 +507,18 @@ def find_season_folders(show_dir: Path) -> list[tuple[Path, int]]:
 # root folder does.
 
 _EPISODE_SXXEXX_PATTERN = re.compile(r"(?i)s(\d{1,2})e(\d{1,3})")
-_EPISODE_MULTI_PATTERN = re.compile(r"(?i)s\d{1,2}e\d{1,3}\s*-\s*e?\d{1,3}")
+# Requires a literal 'e' before the second episode number ('S01E01E02',
+# 'S01E01-E02', 'S01E01.E02', ...). Deliberately does NOT match a bare
+# second number without 'e' (e.g. 'S01E01-02') - that form is rare and
+# indistinguishable from a release tag glued on with a dash, most
+# commonly a resolution ('S01E01-1080p'), which must NOT be treated as
+# multi-episode. Missing the rare bare form is the safer trade-off.
+_EPISODE_MULTI_PATTERN = re.compile(r"(?i)s\d{1,2}e\d{1,3}[\s._-]*e\d{1,3}(?!\d)")
 _EPISODE_BARE_PATTERN = re.compile(r"(?<![0-9])(\d{1,3})(?![0-9])(?!\s*[pi]\b)")
 
 
 def is_multi_episode_filename(filename_stem: str) -> bool:
-    """Detects a multi-episode file name ('S01E01-E02', 'S01E01-02', ...)."""
+    """Detects a multi-episode file name ('S01E01E02', 'S01E01-E02', ...)."""
     return bool(_EPISODE_MULTI_PATTERN.search(filename_stem))
 
 
