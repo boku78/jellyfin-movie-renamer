@@ -75,6 +75,7 @@ from renamer_common import (
     clean_query,
     config_bool,
     ensure_project_dirs,
+    has_cleanup_candidates,
     input_with_timeout,
     load_api_key,
     load_config,
@@ -773,6 +774,30 @@ def parse_canonical_dirname(dirname: str) -> Optional[ImdbCandidate]:
     )
 
 
+def is_conforming(movie_dir: Path, kodi_cleanup: bool, release_junk_cleanup: bool) -> bool:
+    """
+    Offline check (no API call, no output): does this movie folder
+    already match the target scheme completely? That means the folder
+    name is canonical, no file would be renamed, no subtitle would be
+    moved out of a 'sub' folder, and nothing is left to clean up.
+    Run on every folder at every start, so only the non-conforming ones
+    get processed.
+    """
+    if parse_canonical_dirname(movie_dir.name) is None:
+        return False
+    if has_cleanup_candidates(movie_dir, kodi_cleanup, release_junk_cleanup):
+        return False
+    try:
+        renames = plan_file_renames(movie_dir, movie_dir.name, movie_dir.name)
+        if any(o.name != n.name for o, n in renames):
+            return False
+        if plan_sub_folder_moves(movie_dir, movie_dir.name, {n.name for _o, n in renames}):
+            return False
+    except OSError:
+        return False
+    return True
+
+
 def preview_canonical_name(candidate: ImdbCandidate) -> str:
     """
     Produces a preview of the folder/file name for a candidate. For TMDB
@@ -1456,10 +1481,17 @@ def main() -> None:
         return
 
     # ---- Determine open folders ----
+    # Every run checks ALL folders (offline, cheap) against the target
+    # scheme; only those that don't conform are processed. The state
+    # file is no longer used to hide folders, only to remember skips.
+    conforming = 0
+
     def is_pending(d: Path) -> bool:
+        nonlocal conforming
         if args.ignore_state:
             return True
-        if state.is_done(d.name):
+        if is_conforming(d, args.delete_kodi_leftovers, args.delete_release_junk):
+            conforming += 1
             return False
         if args.skip_failed and state.is_skipped(d.name):
             return False
@@ -1476,7 +1508,7 @@ def main() -> None:
     )
     print(f"Selection timeout: {timeout_info}")
     print(f"Total folders    : {len(subdirs)}")
-    print(f"Already done     : {done_count}")
+    print(f"Already conforming: {conforming}")
     if skipped_count:
         hint = "will be retried" if not args.skip_failed else "will be skipped"
         print(f"Previously skipped: {skipped_count} ({hint})")
@@ -1488,8 +1520,7 @@ def main() -> None:
         return
 
     if not pending:
-        print("\nAll done - nothing left to do.")
-        print("Use '--reset-state' to start over.")
+        print("\nAll folders conform to the scheme - nothing left to do.")
         return
 
     # ---- Limit to the batch size ----

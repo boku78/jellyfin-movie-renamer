@@ -841,6 +841,30 @@ def remove_release_junk(
     return removed
 
 
+def has_cleanup_candidates(
+    target_dir: Path, kodi_cleanup: bool, release_junk_cleanup: bool
+) -> bool:
+    """
+    Read-only check: does 'target_dir' contain anything that
+    remove_kodi_leftover_dirs() / remove_release_junk() would delete?
+    Used by the per-run conformity check, so it never prints or deletes.
+    """
+    try:
+        entries = list(target_dir.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        name = entry.name.lower()
+        if kodi_cleanup and entry.is_dir() and name in KODI_LEFTOVER_DIR_NAMES:
+            return True
+        if release_junk_cleanup and (
+            (entry.is_dir() and name in RELEASE_JUNK_DIR_NAMES)
+            or (entry.is_file() and entry.suffix.lower() == ".nfo")
+        ):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Subtitle handling
 # ---------------------------------------------------------------------------

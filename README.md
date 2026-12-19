@@ -156,6 +156,8 @@ Key files may contain comment lines (`#`) and `KEY=value` lines, so a shared `.e
 
 ## Batch processing and progress
 
+> **Full check on every run:** each run first checks *all* folders offline (no API calls) against the target scheme - folder name, file names, season folders/episode tags, `sub` folders and (if enabled) junk. Only folders that don't conform are processed and counted against the batch size; conforming ones are never touched again, even without a state file. `--ignore-state` forces processing of every folder.
+
 By default, **10 folders** are processed per run (configurable via `batch_size` in [`.config/config.json`](#global-configuration) or `-n`/`--limit`). Progress is saved after every single item, so it's crash- and interrupt-safe.
 
 ```

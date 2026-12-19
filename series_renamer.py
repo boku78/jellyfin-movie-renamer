@@ -90,6 +90,7 @@ from renamer_common import (
     clean_query,
     config_bool,
     ensure_project_dirs,
+    has_cleanup_candidates,
     input_with_timeout,
     load_api_key,
     load_config,
@@ -429,6 +430,49 @@ def parse_series_canonical_dirname(dirname: str) -> Optional[SeriesCandidate]:
         title=match.group("title"),
         year=match.group("year"),
     )
+
+
+def is_series_conforming(
+    show_dir: Path, kodi_cleanup: bool, release_junk_cleanup: bool
+) -> bool:
+    """
+    Offline check (no API call): does this show folder already match
+    the scheme? Show folder canonical, season folders named 'Season NN',
+    every episode file starting with '<Title> SxxEyy', no 'sub' folders
+    to unpack, nothing to clean up. Episode TITLES can't be verified
+    offline, so an existing '- Title' part is accepted as is.
+    """
+    import contextlib
+    import io
+
+    parsed = parse_series_canonical_dirname(show_dir.name)
+    if parsed is None:
+        return False
+    if has_cleanup_candidates(show_dir, kodi_cleanup, release_junk_cleanup):
+        return False
+    show_title = sanitize_filename(parsed.title)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            for season_dir, num in find_season_folders(show_dir):
+                if season_dir.name != build_season_dirname(num):
+                    return False
+                renames, stems = plan_episode_renames(season_dir, show_title, num, {})
+                for old_f, new_f in renames:
+                    # compare on '<Title> SxxEyy' only (titles/suffixes may vary)
+                    tag_prefix = re.match(r"^(.*? S\d{2,}E\d{2,})", new_f.stem)
+                    want = tag_prefix.group(1) if tag_prefix else new_f.stem
+                    if not (old_f.name == new_f.name or (
+                        old_f.name.startswith(want)
+                        and old_f.name[len(want):len(want) + 1] in (" ", ".", "")
+                    )):
+                        return False
+                if plan_episode_sub_folder_moves(
+                    season_dir, stems, num, reserved_names={n.name for _o, n in renames}
+                ):
+                    return False
+    except OSError:
+        return False
+    return True
 
 
 def preview_series_canonical_name(candidate: SeriesCandidate) -> str:
@@ -1233,10 +1277,16 @@ def main() -> None:
         print(f"No subdirectories found in '{base_dir}'.")
         return
 
+    # Every run checks ALL folders (offline) against the target scheme;
+    # only non-conforming ones are processed (see is_series_conforming).
+    conforming = 0
+
     def is_pending(d: Path) -> bool:
+        nonlocal conforming
         if args.ignore_state:
             return True
-        if state.is_done(d.name):
+        if is_series_conforming(d, args.delete_kodi_leftovers, args.delete_release_junk):
+            conforming += 1
             return False
         if args.skip_failed and state.is_skipped(d.name):
             return False
@@ -1252,7 +1302,7 @@ def main() -> None:
     )
     print(f"Selection timeout: {timeout_info}")
     print(f"Total folders    : {len(subdirs)}")
-    print(f"Already done     : {done_count}")
+    print(f"Already conforming: {conforming}")
     if skipped_count:
         hint = "will be retried" if not args.skip_failed else "will be skipped"
         print(f"Previously skipped: {skipped_count} ({hint})")
@@ -1264,8 +1314,7 @@ def main() -> None:
         return
 
     if not pending:
-        print("\nAll done - nothing left to do.")
-        print("Use '--reset-state' to start over.")
+        print("\nAll folders conform to the scheme - nothing left to do.")
         return
 
     batch = pending if args.limit <= 0 else pending[: args.limit]
